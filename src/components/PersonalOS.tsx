@@ -120,6 +120,9 @@ type AgendaState = {
   calendarName?: string;
   events: AgendaEvent[];
   error?: string;
+  reason?: "share" | "off";
+  shareWith?: string;
+  calendarId?: string;
 };
 
 type TabKey = "dashboard" | "tasks" | "agenda" | "finance" | "daily";
@@ -613,7 +616,7 @@ export default function PersonalOS() {
       setAgenda(
         res?.connected
           ? { status: "connected", calendarName: res.calendarName, events: res.events || [] }
-          : { status: "disconnected", events: [] }
+          : { status: "disconnected", events: [], reason: res?.reason, shareWith: res?.shareWith, calendarId: res?.calendarId }
       );
     } catch (e: any) {
       setAgenda((current) => ({ ...current, status: "error", error: e?.message || "Gagal memuat agenda." }));
@@ -1098,7 +1101,7 @@ function Dashboard({
             title="Google Calendar belum tersambung"
             action={
               <button onClick={() => goTo("agenda")} className={btnGhost}>
-                Cara menyambungkan
+                Sambungkan
               </button>
             }
           />
@@ -1786,20 +1789,19 @@ function TaskCalendar({
 
 type TimelineItem = { kind: "event"; ev: AgendaEvent } | { kind: "task"; task: Task };
 
-function CalendarSetup({ onRetry }: { onRetry: () => void }) {
-  const steps = [
-    <>Buka Google Sheet database-mu → <b>Extensions → Apps Script</b>, lalu ganti isinya dengan <code>apps-script/Code.gs</code> terbaru.</>,
-    <>
-      <b>Project Settings → Script properties</b>: tambah <code>CALENDAR_ID</code> berisi alamat Gmail kalender tujuan. Kosongkan kalau script dibuat
-      pakai akun Gmail itu sendiri.
-    </>,
-    <>
-      Di editor, pilih fungsi <code>connectCalendar</code> → <b>Run</b> → <b>Authorize</b>, lalu login dengan akun Google-mu.
-    </>,
-    <>
-      <b>Deploy → Manage deployments → Edit (ikon pensil) → Version: New version → Deploy</b>. URL web app tetap sama.
-    </>,
-  ];
+function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () => void }) {
+  const [checking, setChecking] = useState(false);
+  const off = agenda.reason === "off";
+
+  async function check() {
+    setChecking(true);
+    try {
+      await onRetry();
+    } finally {
+      setChecking(false);
+    }
+  }
+
   return (
     <section className={`${card} mb-5`}>
       <div className="flex items-start gap-3">
@@ -1807,22 +1809,34 @@ function CalendarSetup({ onRetry }: { onRetry: () => void }) {
           <CalendarClock size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-semibold">Sambungkan Google Calendar</h2>
-          <p className="mt-1 text-sm text-zinc-400">
-            Sekali sambung, setiap task yang punya deadline otomatis muncul di Google Calendar, dan agenda dari kalendermu tampil di sini.
-            Login dilakukan langsung di Google, password tidak pernah lewat aplikasi ini.
-          </p>
-          <ol className="mt-4 space-y-2.5 text-sm text-zinc-300">
-            {steps.map((s, i) => (
-              <li key={i} className="flex gap-3">
-                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-zinc-800 text-xs font-bold">{i + 1}</span>
-                <span className="min-w-0 [&_code]:rounded [&_code]:bg-zinc-800 [&_code]:px-1 [&_code]:text-xs">{s}</span>
-              </li>
-            ))}
-          </ol>
-          <button onClick={onRetry} className={`${btn} mt-5`}>
-            <RefreshCcw size={15} /> Sudah, cek lagi
-          </button>
+          <h2 className="font-semibold">{off ? "Sinkron Google Calendar dimatikan" : "Satu langkah lagi ke Google Calendar"}</h2>
+          {off ? (
+            <p className="mt-1 text-sm text-zinc-400">
+              Script Property <code className="rounded bg-zinc-800 px-1 text-xs">CALENDAR_SYNC</code> bernilai <b>false</b>. Hapus atau ubah jadi{" "}
+              <b>true</b> untuk menyalakan lagi.
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-zinc-400">
+              Bagikan kalender{agenda.calendarId ? <> <b className="text-zinc-200">{agenda.calendarId}</b></> : ""} ke{" "}
+              {agenda.shareWith ? <b className="text-zinc-200">{agenda.shareWith}</b> : "akun Google pemilik Apps Script"} dengan izin{" "}
+              <b>"Make changes to events"</b>. Setelah itu semuanya tersambung otomatis: deadline task masuk kalender dengan pengingat H-1.
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {!off && (
+              <a
+                href="https://calendar.google.com/calendar/u/0/r/settings"
+                target="_blank"
+                rel="noreferrer"
+                className={btnGhost}
+              >
+                <CalendarClock size={15} /> Buka pengaturan Calendar
+              </a>
+            )}
+            <button onClick={check} disabled={checking} className={btn}>
+              <RefreshCcw size={15} className={checking ? "animate-spin" : ""} /> {checking ? "Mengecek..." : "Cek koneksi"}
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -1991,7 +2005,7 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
         )}
       </PageHeader>
 
-      {agenda.status === "disconnected" && <CalendarSetup onRetry={refresh} />}
+      {agenda.status === "disconnected" && <CalendarSetup agenda={agenda} onRetry={refresh} />}
 
       {agenda.status === "error" && (
         <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-red-900/70 bg-red-950/40 p-3 text-sm text-red-200">

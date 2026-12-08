@@ -1,5 +1,9 @@
 import type { APIRoute } from "astro";
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store"
+};
+
 function cfg() {
   const url = import.meta.env.APPS_SCRIPT_URL;
   const token = import.meta.env.APPS_SCRIPT_TOKEN;
@@ -7,22 +11,48 @@ function cfg() {
   return { url, token };
 }
 
+function errorResponse(status = 500) {
+  return Response.json(
+    { ok: false, error: "Backend request gagal." },
+    { status, headers: NO_STORE_HEADERS }
+  );
+}
+
+async function fetchAppsScript(url: string, token: string, payload: Record<string, unknown>) {
+  const target = new URL(url);
+  target.searchParams.delete("token");
+
+  const response = await fetch(target.toString(), {
+    method: "POST",
+    redirect: "follow",
+    cache: "no-store",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify({ ...payload, token })
+  });
+
+  return new Response(await response.text(), {
+    status: response.ok ? 200 : 502,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...NO_STORE_HEADERS
+    }
+  });
+}
+
 export const GET: APIRoute = async ({ url }) => {
   try {
     const c = cfg();
-    const target = new URL(c.url);
-    url.searchParams.forEach((value, key) => target.searchParams.set(key, value));
-    target.searchParams.set("token", c.token);
+    const payload: Record<string, unknown> = {};
 
-    const response = await fetch(target.toString(), { redirect: "follow" });
-    const text = await response.text();
-
-    return new Response(text, {
-      status: response.ok ? 200 : 502,
-      headers: { "Content-Type": "application/json; charset=utf-8" }
+    url.searchParams.forEach((value, key) => {
+      if (key !== "token") payload[key] = value;
     });
-  } catch (error: any) {
-    return Response.json({ ok: false, error: error.message }, { status: 500 });
+
+    if (!payload.action) payload.action = "bootstrap";
+
+    return await fetchAppsScript(c.url, c.token, payload);
+  } catch {
+    return errorResponse();
   }
 };
 
@@ -31,20 +61,15 @@ export const POST: APIRoute = async ({ request }) => {
     const c = cfg();
     const body = await request.json();
 
-    const response = await fetch(c.url, {
-      method: "POST",
-      redirect: "follow",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ ...body, token: c.token })
-    });
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return errorResponse(400);
+    }
 
-    const text = await response.text();
+    const payload = { ...body } as Record<string, unknown>;
+    delete payload.token;
 
-    return new Response(text, {
-      status: response.ok ? 200 : 502,
-      headers: { "Content-Type": "application/json; charset=utf-8" }
-    });
-  } catch (error: any) {
-    return Response.json({ ok: false, error: error.message }, { status: 500 });
+    return await fetchAppsScript(c.url, c.token, payload);
+  } catch {
+    return errorResponse();
   }
 };
