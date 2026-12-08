@@ -129,6 +129,9 @@ function doPost(e) {
       case "syncCalendar":
         return ok_(syncAllTasks_());
 
+      case "setCalendar":
+        return ok_(setCalendar_(body.calendarId));
+
 
       /* TRANSACTION */
       case "createTransaction":
@@ -1590,22 +1593,53 @@ function pickAllowed_(
  * aktif sendiri dan semua deadline task dikirim ke kalender.
  * Matikan sinkron: Script Property CALENDAR_SYNC = false.
  *
- * Pengingat: event deadline task (all-day) -> H-1 jam 09:00.
- * Agenda berjam -> H-1 (24 jam sebelum) + 1 jam sebelum.
+ * Pengingat: event deadline task (all-day) -> H-1 jam 09:00 + jam 21:00 malam sebelumnya.
+ * Agenda berjam -> H-1 (24 jam sebelum) + 3 jam sebelum + 1 jam sebelum.
  *************************************************/
 
-const REMINDER_ALLDAY_MIN = 15 * 60;   // 00:00 - 15 jam = H-1 09:00
-const REMINDER_TIMED_MIN = [24 * 60, 60];
+const REMINDER_ALLDAY_MIN = [15 * 60, 3 * 60];   // 00:00 - 15 jam = H-1 09:00; - 3 jam = 21:00
+const REMINDER_TIMED_MIN = [24 * 60, 3 * 60, 60];
 
+/**
+ * Jalankan SEKALI dari editor Apps Script untuk memberi izin Calendar
+ * (pop-up Google). Setelah itu kalender tujuan diatur dari web.
+ */
 function connectCalendar() {
+
+  // Memicu pop-up izin Calendar + email akun script.
+  CalendarApp.getDefaultCalendar().getName();
+  const owner = scriptOwnerEmail_();
 
   const status = ensureCalendar_();
 
-  if (!status.connected) {
-    throw new Error(status.error);
+  if (status.connected) {
+    return "Tersambung ke kalender '" + status.calendarName + "'.";
   }
 
-  return "Tersambung ke kalender '" + status.calendarName + "'.";
+  return (
+    "Izin Calendar OK (akun script: " + owner + "). " +
+    "Sekarang buka web > Agenda untuk memilih kalender tujuan."
+  );
+}
+
+
+function scriptOwnerEmail_() {
+
+  try {
+    return Session.getEffectiveUser().getEmail() || "";
+  } catch (err) {
+    return "";
+  }
+}
+
+
+function editorUrl_() {
+
+  try {
+    return "https://script.google.com/d/" + ScriptApp.getScriptId() + "/edit";
+  } catch (err) {
+    return "";
+  }
 }
 
 
@@ -1621,22 +1655,35 @@ function ensureCalendar_() {
     return { connected: false, reason: "off", error: "Sinkron kalender dimatikan (CALENDAR_SYNC = false)." };
   }
 
+  const calendarId = props.getProperty("CALENDAR_ID") || "";
+  const fail = (reason, error) => ({
+    connected: false,
+    reason,
+    shareWith: scriptOwnerEmail_(),
+    calendarId,
+    editorUrl: reason === "auth" ? editorUrl_() : "",
+    error: String(error || "")
+  });
+
+  const isAuthError = err =>
+    /permission|izin|authoriz/i.test(String(err && err.message || err));
+
+  // Belum ada kalender tujuan: cek dulu izin, lalu minta dipilih di web.
+  if (!calendarId) {
+    try {
+      CalendarApp.getDefaultCalendar();
+    } catch (err) {
+      return fail(isAuthError(err) ? "auth" : "pick", err && err.message || err);
+    }
+    return fail("pick", "Kalender tujuan belum dipilih.");
+  }
+
   let cal;
 
   try {
     cal = calendar_();
   } catch (err) {
-
-    // Tidak pakai Session.getEffectiveUser(): itu menambah scope baru
-    // dan memaksa authorize ulang. Email pemilik ditulis di Script
-    // Property OWNER_EMAIL (opsional) supaya bisa ditampilkan di web.
-    return {
-      connected: false,
-      reason: "share",
-      shareWith: props.getProperty("OWNER_EMAIL") || "",
-      calendarId: props.getProperty("CALENDAR_ID") || "",
-      error: String(err && err.message || err)
-    };
+    return fail(isAuthError(err) ? "auth" : "share", err && err.message || err);
   }
 
   if (flag !== "true") {
@@ -1648,13 +1695,34 @@ function ensureCalendar_() {
 }
 
 
+/**
+ * Simpan kalender tujuan dari web (pengganti isi Script Property manual).
+ */
+function setCalendar_(calendarId) {
+
+  const id = cleanString_(calendarId).toLowerCase();
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(id)) {
+    throw new Error("Isi dengan alamat Gmail / ID kalender yang valid.");
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty("CALENDAR_ID", id);
+  props.deleteProperty("CALENDAR_SYNC");
+
+  const status = ensureCalendar_();
+  delete status.cal;
+  return status;
+}
+
+
 function applyReminders_(ev) {
 
   try {
     ev.removeAllReminders();
 
     if (ev.isAllDayEvent()) {
-      ev.addPopupReminder(REMINDER_ALLDAY_MIN);
+      REMINDER_ALLDAY_MIN.forEach(min => ev.addPopupReminder(min));
     } else {
       REMINDER_TIMED_MIN.forEach(min => ev.addPopupReminder(min));
     }
@@ -1681,9 +1749,19 @@ function calendar_() {
       .getScriptProperties()
       .getProperty("CALENDAR_ID");
 
-  const cal = id
+  let cal = id
     ? CalendarApp.getCalendarById(id)
     : CalendarApp.getDefaultCalendar();
+
+  // Kalender yang baru dibagikan belum ada di daftar kalender akun
+  // script. Langganan otomatis (scope sama, tidak perlu authorize ulang).
+  if (!cal && id) {
+    try {
+      cal = CalendarApp.subscribeToCalendar(id, { hidden: false });
+    } catch (err) {
+      console.warn("Gagal berlangganan kalender " + id + ": " + err);
+    }
+  }
 
   if (!cal) {
     throw new Error(
@@ -1831,6 +1909,8 @@ function agenda_(params) {
       reason: status.reason,
       shareWith: status.shareWith || "",
       calendarId: status.calendarId || "",
+      editorUrl: status.editorUrl || "",
+      error: status.error || "",
       events: []
     };
   }

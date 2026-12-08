@@ -120,9 +120,10 @@ type AgendaState = {
   calendarName?: string;
   events: AgendaEvent[];
   error?: string;
-  reason?: "share" | "off";
+  reason?: "auth" | "pick" | "share" | "off";
   shareWith?: string;
   calendarId?: string;
+  editorUrl?: string;
 };
 
 type TabKey = "dashboard" | "tasks" | "agenda" | "finance" | "daily";
@@ -616,7 +617,7 @@ export default function PersonalOS() {
       setAgenda(
         res?.connected
           ? { status: "connected", calendarName: res.calendarName, events: res.events || [] }
-          : { status: "disconnected", events: [], reason: res?.reason, shareWith: res?.shareWith, calendarId: res?.calendarId }
+          : { status: "disconnected", events: [], reason: res?.reason, shareWith: res?.shareWith, calendarId: res?.calendarId, editorUrl: res?.editorUrl, error: res?.error }
       );
     } catch (e: any) {
       setAgenda((current) => ({ ...current, status: "error", error: e?.message || "Gagal memuat agenda." }));
@@ -1789,9 +1790,10 @@ function TaskCalendar({
 
 type TimelineItem = { kind: "event"; ev: AgendaEvent } | { kind: "task"; task: Task };
 
-function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () => void }) {
+function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () => Promise<void> }) {
   const [checking, setChecking] = useState(false);
-  const off = agenda.reason === "off";
+  const [calendarId, setCalendarId] = useState(agenda.calendarId || "");
+  const reason = agenda.reason || "share";
 
   async function check() {
     setChecking(true);
@@ -1802,6 +1804,34 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
     }
   }
 
+  async function saveCalendar(e: React.FormEvent) {
+    e.preventDefault();
+    setChecking(true);
+    try {
+      const res = await postApi("setCalendar", { calendarId: calendarId.trim() });
+      notify(res?.connected ? "Google Calendar tersambung" : "Kalender disimpan");
+      await onRetry();
+    } catch (err: any) {
+      notify(err?.message || "Gagal menyimpan kalender", "error");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  const titles: Record<string, string> = {
+    auth: "Izinkan akses Google Calendar (sekali saja)",
+    pick: "Pilih kalender tujuan",
+    share: "Satu langkah lagi ke Google Calendar",
+    off: "Sinkron Google Calendar dimatikan",
+  };
+
+  const strong = (text: string) => <b className="text-zinc-200">{text}</b>;
+  const checkButton = (
+    <button type="button" onClick={check} disabled={checking} className={btn}>
+      <RefreshCcw size={15} className={checking ? "animate-spin" : ""} /> {checking ? "Mengecek..." : "Cek koneksi"}
+    </button>
+  );
+
   return (
     <section className={`${card} mb-5`}>
       <div className="flex items-start gap-3">
@@ -1809,34 +1839,67 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
           <CalendarClock size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-semibold">{off ? "Sinkron Google Calendar dimatikan" : "Satu langkah lagi ke Google Calendar"}</h2>
-          {off ? (
-            <p className="mt-1 text-sm text-zinc-400">
-              Script Property <code className="rounded bg-zinc-800 px-1 text-xs">CALENDAR_SYNC</code> bernilai <b>false</b>. Hapus atau ubah jadi{" "}
-              <b>true</b> untuk menyalakan lagi.
-            </p>
-          ) : (
-            <p className="mt-1 text-sm text-zinc-400">
-              Bagikan kalender{agenda.calendarId ? <> <b className="text-zinc-200">{agenda.calendarId}</b></> : ""} ke{" "}
-              {agenda.shareWith ? <b className="text-zinc-200">{agenda.shareWith}</b> : "akun Google pemilik Apps Script"} dengan izin{" "}
-              <b>"Make changes to events"</b>. Setelah itu semuanya tersambung otomatis: deadline task masuk kalender dengan pengingat H-1.
-            </p>
+          <h2 className="font-semibold">{titles[reason] || titles.share}</h2>
+
+          {reason === "auth" && (
+            <>
+              <p className="mt-1 text-sm text-zinc-400">
+                Buka editor Apps Script{agenda.shareWith ? <> pakai akun {strong(agenda.shareWith)}</> : " pakai akun pemilik script"}, pilih fungsi{" "}
+                {strong("connectCalendar")} → {strong("Run")} → {strong("Allow")}. Google hanya mengizinkan langkah ini lewat pop-up resminya.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {agenda.editorUrl && (
+                  <a href={agenda.editorUrl} target="_blank" rel="noreferrer" className={btnGhost}>
+                    <CalendarClock size={15} /> Buka editor Apps Script
+                  </a>
+                )}
+                {checkButton}
+              </div>
+            </>
           )}
-          <div className="mt-4 flex flex-wrap gap-2">
-            {!off && (
-              <a
-                href="https://calendar.google.com/calendar/u/0/r/settings"
-                target="_blank"
-                rel="noreferrer"
-                className={btnGhost}
-              >
-                <CalendarClock size={15} /> Buka pengaturan Calendar
-              </a>
-            )}
-            <button onClick={check} disabled={checking} className={btn}>
-              <RefreshCcw size={15} className={checking ? "animate-spin" : ""} /> {checking ? "Mengecek..." : "Cek koneksi"}
-            </button>
-          </div>
+
+          {reason === "pick" && (
+            <form onSubmit={saveCalendar} className="mt-3 flex flex-wrap gap-2">
+              <input
+                type="email"
+                required
+                value={calendarId}
+                onChange={(e) => setCalendarId(e.target.value)}
+                placeholder="email Google Calendar tujuan"
+                className={`${input} min-w-0 flex-1 basis-60`}
+              />
+              <button type="submit" disabled={checking} className={btn}>
+                {checking ? "Menyimpan..." : "Sambungkan"}
+              </button>
+            </form>
+          )}
+
+          {reason === "share" && (
+            <>
+              <p className="mt-1 text-sm text-zinc-400">
+                Bagikan kalender{agenda.calendarId ? <> {strong(agenda.calendarId)}</> : ""} ke{" "}
+                {agenda.shareWith ? strong(agenda.shareWith) : "akun Google pemilik Apps Script"} dengan izin{" "}
+                {strong('"Make changes and see all event details"')}. Setelah itu semuanya tersambung otomatis: deadline task dan agenda masuk
+                kalender dengan pengingat H-1.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noreferrer" className={btnGhost}>
+                  <CalendarClock size={15} /> Buka pengaturan Calendar
+                </a>
+                {checkButton}
+              </div>
+            </>
+          )}
+
+          {reason === "off" && (
+            <>
+              <p className="mt-1 text-sm text-zinc-400">
+                Script Property <code className="rounded bg-zinc-800 px-1 text-xs">CALENDAR_SYNC</code> bernilai <b>false</b>. Hapus atau ubah jadi{" "}
+                <b>true</b> untuk menyalakan lagi.
+              </p>
+              <div className="mt-4">{checkButton}</div>
+            </>
+          )}
         </div>
       </div>
     </section>
