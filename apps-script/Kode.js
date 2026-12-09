@@ -130,6 +130,9 @@ function doPost(e) {
       case "deleteAgenda":
         return ok_(deleteAgenda_(body.id));
 
+      case "setAgendaDone":
+        return ok_(setAgendaDone_(body.id, body.date, body.done));
+
       case "syncCalendar":
         return ok_(syncAllTasks_());
 
@@ -2092,6 +2095,7 @@ function agenda_(params) {
   const start = new Date(Date.now() - past * 86400000);
   const end = new Date(Date.now() + days * 86400000);
   const fmt = (d, pattern) => Utilities.formatDate(d, TIMEZONE, pattern);
+  const doneMap = agendaDoneMap_();
 
   const events = cal.getEvents(start, end)
     .filter(ev => !ev.getTag("dinarTaskId"))
@@ -2107,10 +2111,13 @@ function agenda_(params) {
         ? new Date(ev.getAllDayEndDate().getTime() - 86400000)
         : ev.getEndTime();
 
+      const date = fmt(s, "yyyy-MM-dd");
+
       return {
         id: ev.getId(),
         title: ev.getTitle() || "(Tanpa judul)",
-        date: fmt(s, "yyyy-MM-dd"),
+        date,
+        done: !!doneMap[ev.getId() + "|" + date],
         endDate: fmt(e, "yyyy-MM-dd"),
         start: allDay ? "" : fmt(s, "HH:mm"),
         end: allDay ? "" : fmt(e, "HH:mm"),
@@ -2126,6 +2133,98 @@ function agenda_(params) {
     calendarName: cal.getName(),
     events
   };
+}
+
+
+/*************************************************
+ * STATUS SELESAI AGENDA
+ * Agenda yang sudah lewat otomatis dianggap selesai (dihitung di web).
+ * Tanda "selesai" manual disimpan di Script Properties per id + tanggal,
+ * jadi agenda berulang pun bisa ditandai per kejadian.
+ *************************************************/
+
+const AGENDA_DONE_KEY = "AGENDA_DONE";
+
+function agendaDoneMap_() {
+
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(AGENDA_DONE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    return map && typeof map === "object" ? map : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+
+function setAgendaDone_(id, date, done) {
+
+  requireId_(id);
+
+  const day = cleanString_(date);
+
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    throw new Error("Tanggal agenda tidak valid.");
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(10000);
+
+  try {
+
+    const map = agendaDoneMap_();
+    const key = String(id) + "|" + day;
+
+    if (done) {
+      map[key] = new Date().toISOString();
+    } else {
+      delete map[key];
+    }
+
+    // Tanda lama tidak diperlukan lagi: agenda yang sudah lewat otomatis selesai.
+    const keepFrom = Utilities.formatDate(
+      new Date(Date.now() - 3 * 86400000),
+      TIMEZONE,
+      "yyyy-MM-dd"
+    );
+
+    Object.keys(map).forEach(k => {
+      if (k.split("|").pop() < keepFrom) delete map[k];
+    });
+
+    props.setProperty(AGENDA_DONE_KEY, JSON.stringify(map));
+
+  } finally {
+
+    lock.releaseLock();
+  }
+
+  // Agenda selesai tidak perlu diingatkan lagi (khusus agenda tidak berulang;
+  // pengingat agenda berulang berlaku untuk semua kejadiannya).
+  let reminders = "unchanged";
+
+  try {
+
+    const ev = calendarOn_() ? calendar_().getEventById(String(id)) : null;
+
+    if (ev && !ev.getTag("dinarTaskId") && !ev.isRecurringEvent()) {
+      if (done) {
+        ev.removeAllReminders();
+        reminders = "removed";
+      } else {
+        applyReminders_(ev);
+        reminders = "restored";
+      }
+    }
+
+  } catch (err) {
+
+    console.warn("Gagal mengubah pengingat agenda " + id + ": " + err);
+  }
+
+  return { id: String(id), date: day, done: !!done, reminders };
 }
 
 

@@ -31,6 +31,7 @@ import {
   MapPin,
   Sun,
   Moon,
+  RotateCcw,
 } from "lucide-react";
 
 import {
@@ -146,6 +147,7 @@ type AgendaEvent = {
   recurring?: boolean;
   location?: string;
   description?: string;
+  done?: boolean;
 };
 
 type AgendaState = {
@@ -168,6 +170,7 @@ type PageProps = {
   refresh: () => Promise<void>;
   mutate: (fn: (d: Data) => Data) => void;
   agenda: AgendaState;
+  setEventDone: (ev: AgendaEvent, done: boolean) => Promise<void>;
 };
 
 const STATUSES = ["TODO", "DOING", "DONE"] as const;
@@ -698,6 +701,23 @@ export default function PersonalOS() {
     setData((current) => fn(current));
   }
 
+  // Tandai agenda selesai / batal selesai (langsung tampil, lalu disimpan).
+  async function setEventDone(ev: AgendaEvent, done: boolean) {
+    const apply = (value: boolean) =>
+      setAgenda((current) => ({
+        ...current,
+        events: current.events.map((x) => (x.id === ev.id && x.date === ev.date ? { ...x, done: value } : x)),
+      }));
+    apply(done);
+    try {
+      await postApi("setAgendaDone", { id: ev.id, date: ev.date, done });
+      notify(done ? "Agenda ditandai selesai" : "Agenda dibuka lagi");
+    } catch (err: any) {
+      apply(!!ev.done);
+      notify(err?.message || "Gagal mengubah status agenda.", "error");
+    }
+  }
+
   function setTab(next: TabKey) {
     setTabState(next);
     try {
@@ -730,7 +750,7 @@ export default function PersonalOS() {
     return { balance, pending, overdue, focusMin, restMin };
   }, [data]);
 
-  const page: PageProps = { theme, data, refresh, mutate, agenda };
+  const page: PageProps = { theme, data, refresh, mutate, agenda, setEventDone };
 
   return (
     <div className="min-h-screen overflow-x-clip bg-zinc-950 text-zinc-100">
@@ -901,7 +921,7 @@ function Dashboard({
 
   const weekEnd = addDays(todayKey, 7);
   const upcomingAgenda = agenda.events
-    .filter((ev) => (ev.endDate || ev.date) >= todayKey && ev.date <= weekEnd)
+    .filter((ev) => (ev.endDate || ev.date) >= todayKey && ev.date <= weekEnd && !isEventDone(ev))
     .sort((a, b) => a.date.localeCompare(b.date) || String(a.start).localeCompare(String(b.start)))
     .slice(0, 5);
 
@@ -1209,22 +1229,56 @@ function Dashboard({
   );
 }
 
+/** Waktu agenda berakhir (agenda seharian berakhir di akhir harinya). */
+function eventEndAt(ev: AgendaEvent) {
+  const end = parseLocalDate(ev.endDate || ev.date);
+  if (!end) return null;
+  if (ev.allDay || !ev.end) {
+    end.setDate(end.getDate() + 1);
+    return end;
+  }
+  const [h, m] = ev.end.split(":").map(Number);
+  end.setHours(h || 0, m || 0, 0, 0);
+  return end;
+}
+
+/** Selesai = ditandai selesai, atau waktunya sudah lewat. */
+function isEventDone(ev: AgendaEvent, now = Date.now()) {
+  if (ev.done) return true;
+  const end = eventEndAt(ev);
+  return !!end && end.getTime() <= now;
+}
+
+/** Render ulang tiap menit supaya agenda yang baru lewat langsung jadi "selesai". */
+function useMinuteTick() {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((x) => x + 1), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+}
+
 function eventTime(ev: AgendaEvent) {
   if (ev.allDay) return ev.endDate && ev.endDate !== ev.date ? `s/d ${formatDateID(ev.endDate)}` : "Seharian";
   return `${ev.start}–${ev.end}`;
 }
 
 function AgendaRow({ ev, showDate, right }: { ev: AgendaEvent; showDate?: boolean; right?: React.ReactNode }) {
+  const done = isEventDone(ev);
   return (
     <div className="flex items-center gap-3 py-3">
-      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${tones.sky}`}>
-        <CalendarClock size={16} />
+      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${done ? tones.emerald : tones.sky}`}>
+        {done ? <CircleCheck size={16} /> : <CalendarClock size={16} />}
       </span>
       <div className="min-w-0 flex-1">
-        <div className="line-clamp-2 break-words text-sm font-medium" title={ev.title}>
+        <div
+          className={`line-clamp-2 break-words text-sm font-medium ${done ? "text-zinc-500 line-through decoration-zinc-600" : ""}`}
+          title={ev.title}
+        >
           {ev.title}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-zinc-500">
+          {done && <span className="font-medium text-emerald-400">Selesai</span>}
           {showDate && <span>{ev.date === today() ? "Hari ini" : `${weekdayShort(ev.date)}, ${formatDateID(ev.date)}`}</span>}
           <span className="tabular-nums">{eventTime(ev)}</span>
           {ev.location && (
@@ -1777,6 +1831,7 @@ function TaskCalendar({
   status: TaskActions["status"];
   events?: AgendaEvent[];
 }) {
+  useMinuteTick();
   const year = month.getFullYear();
   const monthIndex = month.getMonth();
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
@@ -1801,8 +1856,11 @@ function TaskCalendar({
     setMonth(new Date(now.getFullYear(), now.getMonth(), 1));
   };
 
+  // Agenda yang sudah selesai ditaruh paling bawah dan diredupkan.
   const eventsOn = (key: string) =>
-    events.filter((ev) => ev.date <= key && key <= (ev.endDate || ev.date)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
+    events
+      .filter((ev) => ev.date <= key && key <= (ev.endDate || ev.date))
+      .sort((a, b) => Number(isEventDone(a)) - Number(isEventDone(b)) || String(a.start).localeCompare(String(b.start)));
 
   const dotClass = (task: Task) =>
     task.status === "DONE"
@@ -1818,16 +1876,24 @@ function TaskCalendar({
   const selectedTasks = tasksOn(selected);
   const selectedEvents = eventsOn(selected);
 
-  const calendarEvent = (ev: AgendaEvent) => (
-    <div
-      key={`${ev.id}-${ev.date}`}
-      title={`${ev.title} • ${eventTime(ev)}${ev.location ? " • " + ev.location : ""}`}
-      className="block w-full truncate rounded-md border border-sky-900/60 bg-sky-950/40 px-2 py-1 text-left text-[11px] text-sky-300"
-    >
-      {!ev.allDay && <span className="mr-1 tabular-nums opacity-70">{ev.start}</span>}
-      {ev.title}
-    </div>
-  );
+  const calendarEvent = (ev: AgendaEvent) => {
+    const done = isEventDone(ev);
+    return (
+      <div
+        key={`${ev.id}-${ev.date}`}
+        title={`${done ? "Selesai • " : ""}${ev.title} • ${eventTime(ev)}${ev.location ? " • " + ev.location : ""}`}
+        className={`block w-full truncate rounded-md border px-2 py-1 text-left text-[11px] ${
+          done
+            ? "border-zinc-800 bg-zinc-900/40 text-zinc-500 line-through decoration-zinc-600"
+            : "border-sky-900/60 bg-sky-950/40 text-sky-300"
+        }`}
+      >
+        {done && <span className="mr-1 no-underline">✓</span>}
+        {!ev.allDay && <span className="mr-1 tabular-nums opacity-70">{ev.start}</span>}
+        {ev.title}
+      </div>
+    );
+  };
 
   const calendarTask = (task: Task) => (
     <button
@@ -1923,7 +1989,7 @@ function TaskCalendar({
             const dayTasks = tasksOn(key);
             const dayEvents = eventsOn(key);
             const dots = [
-              ...dayEvents.map((ev) => ({ id: `e-${ev.id}`, cls: "bg-sky-400" })),
+              ...dayEvents.map((ev) => ({ id: `e-${ev.id}`, cls: isEventDone(ev) ? "bg-emerald-400" : "bg-sky-400" })),
               ...dayTasks.map((t) => ({ id: `t-${t.id}`, cls: dotClass(t) })),
             ];
             const isToday = key === today();
@@ -1977,8 +2043,9 @@ function TaskCalendar({
             <p className="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">Tidak ada deadline atau agenda.</p>
           ) : (
             <div className="space-y-1.5">
-              {selectedEvents.map(calendarEvent)}
+              {selectedEvents.filter((ev) => !isEventDone(ev)).map(calendarEvent)}
               {selectedTasks.map(calendarTask)}
+              {selectedEvents.filter((ev) => isEventDone(ev)).map(calendarEvent)}
             </div>
           )}
           <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-zinc-500">
@@ -2120,7 +2187,7 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
   );
 }
 
-function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: TabKey) => void }) {
+function Agenda({ data, refresh, mutate, agenda, setEventDone }: PageProps & { goTo: (tab: TabKey) => void }) {
   const todayKey = today();
   const emptyForm = { title: "", date: todayKey, endDate: "", allDay: false, start: "09:00", end: "10:00", location: "", description: "" };
 
@@ -2130,6 +2197,8 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
   const [editingEvent, setEditingEvent] = useState<AgendaEvent | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncingCal, setSyncingCal] = useState(false);
+  const [showDone, setShowDone] = useState(false);
+  useMinuteTick();
 
   const connected = agenda.status === "connected";
   const endKey = addDays(todayKey, Number(range));
@@ -2140,8 +2209,12 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
   const byDate = new Map<string, TimelineItem[]>();
   const push = (date: string, item: TimelineItem) => byDate.set(date, [...(byDate.get(date) || []), item]);
 
-  agenda.events
-    .filter((ev) => (ev.endDate || ev.date) >= todayKey && ev.date <= endKey)
+  // Agenda yang sudah selesai (lewat / ditandai) disembunyikan, kecuali diminta tampil.
+  const rangeEvents = agenda.events.filter((ev) => (ev.endDate || ev.date) >= todayKey && ev.date <= endKey);
+  const doneCount = rangeEvents.filter((ev) => isEventDone(ev)).length;
+
+  rangeEvents
+    .filter((ev) => showDone || !isEventDone(ev))
     .forEach((ev) => push(ev.date < todayKey ? todayKey : ev.date, { kind: "event", ev }));
 
   data.tasks
@@ -2149,7 +2222,9 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
     .forEach((task) => push(String(task.deadline), { kind: "task", task }));
 
   const order = (item: TimelineItem) =>
-    item.kind === "event" ? (item.ev.allDay ? "0" : `1${item.ev.start}`) : `2${item.task.status === "DONE" ? 1 : 0}`;
+    item.kind === "event"
+      ? `${isEventDone(item.ev) ? "3" : item.ev.allDay ? "0" : "1"}${item.ev.start || ""}`
+      : `2${item.task.status === "DONE" ? 1 : 0}`;
 
   const days = [...byDate.entries()]
     .sort(([a], [b]) => a.localeCompare(b))
@@ -2439,6 +2514,18 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
         </section>
       )}
 
+      {doneCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowDone((v) => !v)}
+          aria-pressed={showDone}
+          className="mb-4 inline-flex items-center gap-2 rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-xs text-zinc-400 transition hover:border-zinc-700 hover:text-zinc-200"
+        >
+          <CircleCheck size={14} className="text-emerald-400" />
+          {showDone ? `Sembunyikan ${doneCount} agenda selesai` : `${doneCount} agenda selesai disembunyikan · Tampilkan`}
+        </button>
+      )}
+
       {agenda.status === "loading" && days.length === 0 ? (
         <div className="h-40 animate-pulse rounded-2xl bg-zinc-900/70" />
       ) : days.length === 0 ? (
@@ -2460,28 +2547,54 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
                       key={`${item.ev.id}-${item.ev.date}`}
                       ev={item.ev}
                       right={
-                        !item.ev.recurring && (
-                          <div className="flex shrink-0 items-center">
+                        <div className="flex shrink-0 items-center">
+                          {!isEventDone(item.ev) ? (
                             <button
                               type="button"
-                              onClick={() => startEditEvent(item.ev)}
-                              title="Edit agenda"
-                              aria-label="Edit agenda"
-                              className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                              onClick={() => setEventDone(item.ev, true)}
+                              title="Tandai selesai"
+                              aria-label="Tandai selesai"
+                              className="rounded-lg p-2 text-zinc-500 transition hover:bg-emerald-950/60 hover:text-emerald-400"
                             >
-                              <Pencil size={14} />
+                              <CircleCheck size={15} />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => removeEvent(item.ev)}
-                              title="Hapus agenda"
-                              aria-label="Hapus agenda"
-                              className="rounded-lg p-2 text-zinc-600 transition hover:bg-red-950/60 hover:text-red-400"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        )
+                          ) : (
+                            item.ev.done &&
+                            !isEventDone({ ...item.ev, done: false }) && (
+                              <button
+                                type="button"
+                                onClick={() => setEventDone(item.ev, false)}
+                                title="Batal selesai"
+                                aria-label="Batal selesai"
+                                className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                              >
+                                <RotateCcw size={14} />
+                              </button>
+                            )
+                          )}
+                          {!item.ev.recurring && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => startEditEvent(item.ev)}
+                                title="Edit agenda"
+                                aria-label="Edit agenda"
+                                className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                              >
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeEvent(item.ev)}
+                                title="Hapus agenda"
+                                aria-label="Hapus agenda"
+                                className="rounded-lg p-2 text-zinc-600 transition hover:bg-red-950/60 hover:text-red-400"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
+                        </div>
                       }
                     />
                   ) : (
