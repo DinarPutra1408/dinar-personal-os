@@ -95,6 +95,7 @@ type Task = {
   priority: "LOW" | "MEDIUM" | "HIGH" | "URGENT";
   tags?: string;
   deadline?: string;
+  deadlineTime?: string;
   estimatedMinutes?: number;
   createdAt?: string;
   completedAt?: string;
@@ -349,14 +350,15 @@ function deadlineInfo(task: Task) {
   }
 
   const diff = Math.round((deadline.getTime() - now.getTime()) / 86400000);
+  const at = task.deadlineTime ? ` · ${String(task.deadlineTime).slice(0, 5)}` : "";
 
   if (diff < 0) return { text: `Terlambat ${Math.abs(diff)} hari`, className: "border-red-900/70 bg-red-950/50 text-red-300", days: diff };
-  if (diff === 0) return { text: "Hari ini", className: "border-red-800 bg-red-950/60 text-red-200", days: diff };
-  if (diff === 1) return { text: "Besok", className: "border-orange-800 bg-orange-950/50 text-orange-200", days: diff };
-  if (diff <= 3) return { text: `${diff} hari lagi`, className: "border-orange-900/70 bg-orange-950/40 text-orange-300", days: diff };
-  if (diff <= 7) return { text: `${diff} hari lagi`, className: "border-amber-900/60 bg-amber-950/40 text-amber-300", days: diff };
+  if (diff === 0) return { text: `Hari ini${at}`, className: "border-red-800 bg-red-950/60 text-red-200", days: diff };
+  if (diff === 1) return { text: `Besok${at}`, className: "border-orange-800 bg-orange-950/50 text-orange-200", days: diff };
+  if (diff <= 3) return { text: `${diff} hari lagi${at}`, className: "border-orange-900/70 bg-orange-950/40 text-orange-300", days: diff };
+  if (diff <= 7) return { text: `${diff} hari lagi${at}`, className: "border-amber-900/60 bg-amber-950/40 text-amber-300", days: diff };
 
-  return { text: formatDateID(task.deadline), className: "border-zinc-800 bg-zinc-900 text-zinc-400", days: diff };
+  return { text: `${formatDateID(task.deadline)}${at}`, className: "border-zinc-800 bg-zinc-900 text-zinc-400", days: diff };
 }
 
 function priorityClass(priority: Task["priority"]) {
@@ -1268,6 +1270,7 @@ const emptyTaskForm = {
   priority: "MEDIUM" as Task["priority"],
   tags: "",
   deadline: "",
+  deadlineTime: "",
   estimatedMinutes: "",
 };
 
@@ -1309,6 +1312,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
       priority: task.priority || "MEDIUM",
       tags: task.tags || "",
       deadline: task.deadline ? String(task.deadline).slice(0, 10) : "",
+      deadlineTime: task.deadlineTime ? String(task.deadlineTime).slice(0, 5) : "",
       estimatedMinutes: Number(task.estimatedMinutes) > 0 ? String(task.estimatedMinutes) : "",
     });
     setShowForm(true);
@@ -1324,6 +1328,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
       priority: form.priority,
       tags: form.tags.trim(),
       deadline: form.deadline,
+      deadlineTime: form.deadline ? form.deadlineTime : "",
       estimatedMinutes: Number(form.estimatedMinutes || 0),
     };
     setSaving(true);
@@ -1448,8 +1453,24 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
             />
           </Field>
 
-          <Field label="Deadline">
-            <input className={input} type="date" value={form.deadline} onChange={(e) => setForm({ ...form, deadline: e.target.value })} />
+          <Field label="Deadline" hint="Isi jam (opsional) supaya pengingat H-1 hari & H-3 jam pas dengan jam deadline.">
+            <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-2">
+              <input
+                className={input}
+                type="date"
+                aria-label="Tanggal deadline"
+                value={form.deadline}
+                onChange={(e) => setForm({ ...form, deadline: e.target.value, deadlineTime: e.target.value ? form.deadlineTime : "" })}
+              />
+              <input
+                className={`${input} disabled:opacity-40`}
+                type="time"
+                aria-label="Jam deadline"
+                disabled={!form.deadline}
+                value={form.deadlineTime}
+                onChange={(e) => setForm({ ...form, deadlineTime: e.target.value })}
+              />
+            </div>
             <div className="mt-2">
               <QuickChips
                 active={form.deadline}
@@ -1770,6 +1791,10 @@ function TaskCalendar({
 
   const monthTitle = new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" }).format(month);
   const tasksOn = (key: string) => tasks.filter((t) => t.deadline === key).sort(taskSort);
+  const monthPrefix = `${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+  const [picked, setPicked] = useState<string>(today());
+  // Tanggal terpilih (HP) selalu di bulan yang sedang dilihat: hari ini kalau ada, kalau tidak tanggal 1.
+  const selected = picked.startsWith(monthPrefix) ? picked : today().startsWith(monthPrefix) ? today() : `${monthPrefix}-01`;
   const cycle = (task: Task) => status(task.id, task.status === "TODO" ? "DOING" : task.status === "DOING" ? "DONE" : "TODO");
   const goToday = () => {
     const now = parseLocalDate(today()) || new Date();
@@ -1779,10 +1804,19 @@ function TaskCalendar({
   const eventsOn = (key: string) =>
     events.filter((ev) => ev.date <= key && key <= (ev.endDate || ev.date)).sort((a, b) => String(a.start).localeCompare(String(b.start)));
 
-  const agenda = cells
-    .filter((d): d is Date => !!d)
-    .map((d) => ({ key: dateKey(d), items: tasksOn(dateKey(d)), evs: eventsOn(dateKey(d)) }))
-    .filter((x) => x.items.length + x.evs.length > 0);
+  const dotClass = (task: Task) =>
+    task.status === "DONE"
+      ? "bg-emerald-400"
+      : task.priority === "URGENT"
+        ? "bg-red-400"
+        : task.priority === "HIGH"
+          ? "bg-orange-400"
+          : task.priority === "MEDIUM"
+            ? "bg-amber-400"
+            : "bg-zinc-400";
+
+  const selectedTasks = tasksOn(selected);
+  const selectedEvents = eventsOn(selected);
 
   const calendarEvent = (ev: AgendaEvent) => (
     <div
@@ -1806,6 +1840,7 @@ function TaskCalendar({
       }`}
     >
       {task.status === "DONE" ? "✓ " : task.status === "DOING" ? "◐ " : ""}
+      {task.deadlineTime && <span className="mr-1 tabular-nums opacity-70">{String(task.deadlineTime).slice(0, 5)}</span>}
       {task.title}
     </button>
   );
@@ -1815,7 +1850,9 @@ function TaskCalendar({
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold capitalize">{monthTitle}</h2>
-          <p className="text-xs text-zinc-500">Deadline task + agenda Google Calendar (biru). Klik task untuk ganti status.</p>
+          <p className="text-xs text-zinc-500">
+            Deadline task + agenda Google Calendar (biru). <span className="lg:hidden">Ketuk tanggal untuk lihat isinya. </span>Klik task untuk ganti status.
+          </p>
         </div>
         <div className="flex items-center gap-1.5">
           <button type="button" onClick={() => setMonth(new Date(year, monthIndex - 1, 1))} aria-label="Bulan sebelumnya" className={iconBtn}>
@@ -1872,27 +1909,87 @@ function TaskCalendar({
         </div>
       </div>
 
-      {/* HP / tablet: agenda */}
-      <div className="space-y-3 lg:hidden">
-        {agenda.length === 0 && <EmptyState icon={<CalendarDays />} title="Tidak ada deadline atau agenda bulan ini" />}
-        {agenda.map(({ key, items, evs }) => (
-          <div key={key} className="flex gap-3">
-            <div
-              className={`grid h-12 w-12 shrink-0 place-items-center rounded-xl text-center leading-tight ${
-                key === today() ? "bg-white text-black" : "bg-zinc-900 text-zinc-300"
-              }`}
-            >
-              <div>
-                <div className="text-base font-bold">{Number(key.slice(8))}</div>
-                <div className="text-[10px] opacity-70">{weekdayShort(key)}</div>
-              </div>
+      {/* HP / tablet: kotak-kotak tanggal, ketuk tanggal untuk lihat isinya */}
+      <div className="lg:hidden">
+        <div className="grid grid-cols-7 gap-1">
+          {["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((day) => (
+            <div key={day} className="pb-1 text-center text-[11px] font-semibold text-zinc-500">
+              {day}
             </div>
-            <div className="min-w-0 flex-1 space-y-1">
-              {evs.map(calendarEvent)}
-              {items.map(calendarTask)}
-            </div>
+          ))}
+          {cells.map((date, index) => {
+            if (!date) return <div key={index} />;
+            const key = dateKey(date);
+            const dayTasks = tasksOn(key);
+            const dayEvents = eventsOn(key);
+            const dots = [
+              ...dayEvents.map((ev) => ({ id: `e-${ev.id}`, cls: "bg-sky-400" })),
+              ...dayTasks.map((t) => ({ id: `t-${t.id}`, cls: dotClass(t) })),
+            ];
+            const isToday = key === today();
+            const isSelected = key === selected;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setPicked(key)}
+                aria-label={`${formatDateID(key)}: ${dayEvents.length} agenda, ${dayTasks.length} task`}
+                aria-pressed={isSelected}
+                className={`flex aspect-square min-w-0 flex-col items-center justify-start gap-1 rounded-xl border pt-1.5 transition ${
+                  isSelected
+                    ? "border-zinc-500 bg-zinc-800"
+                    : dots.length > 0
+                      ? "border-zinc-800 bg-zinc-900/60 hover:border-zinc-700"
+                      : "border-transparent hover:bg-zinc-900/60"
+                }`}
+              >
+                <span
+                  className={`grid h-6 w-6 place-items-center rounded-full text-xs tabular-nums ${
+                    isToday ? "bg-white font-bold text-black" : isSelected ? "font-semibold text-white" : "text-zinc-300"
+                  }`}
+                >
+                  {date.getDate()}
+                </span>
+                {dots.length > 0 && (
+                  <span className="flex items-center gap-0.5">
+                    {dots.slice(0, 3).map((d) => (
+                      <span key={d.id} className={`h-1.5 w-1.5 rounded-full ${d.cls}`} />
+                    ))}
+                    {dots.length > 3 && <span className="text-[9px] leading-none text-zinc-500">+{dots.length - 3}</span>}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 border-t border-zinc-800/70 pt-4">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold capitalize">
+              {selected === today() ? "Hari ini" : new Intl.DateTimeFormat("id-ID", { weekday: "long" }).format(parseLocalDate(selected)!)}
+              <span className="ml-2 text-xs font-normal text-zinc-500">{formatDateID(selected)}</span>
+            </h3>
+            <span className="text-[11px] text-zinc-500">
+              {selectedEvents.length + selectedTasks.length} item
+            </span>
           </div>
-        ))}
+          {selectedEvents.length + selectedTasks.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-zinc-800 p-4 text-center text-xs text-zinc-500">Tidak ada deadline atau agenda.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {selectedEvents.map(calendarEvent)}
+              {selectedTasks.map(calendarTask)}
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-zinc-500">
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-sky-400" />Agenda</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-red-400" />Mendesak</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-orange-400" />Tinggi</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-400" />Sedang</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />Rendah</span>
+            <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Selesai</span>
+          </div>
+        </div>
       </div>
     </div>
   );

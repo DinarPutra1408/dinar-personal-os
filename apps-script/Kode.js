@@ -15,7 +15,8 @@ const TASK_HEADERS = [
   "estimatedMinutes",
   "createdAt",
   "updatedAt",
-  "completedAt"
+  "completedAt",
+  "deadlineTime"
 ];
 
 const TX_HEADERS = [
@@ -423,9 +424,13 @@ function createTask_(task) {
     completedAt:
       status === "DONE"
         ? now
-        : ""
+        : "",
+
+    deadlineTime:
+      task.deadline ? cleanTime_(task.deadlineTime) : ""
   };
 
+  ensureTaskTimeColumn_();
   append_("Tasks", TASK_HEADERS, row);
 
   syncTaskEvent_(row);
@@ -451,10 +456,20 @@ function updateTask_(id, patch) {
     "priority",
     "tags",
     "deadline",
-    "estimatedMinutes"
+    "estimatedMinutes",
+    "deadlineTime"
   ];
 
   patch = pickAllowed_(patch, allowed);
+
+  if ("deadlineTime" in patch) {
+    ensureTaskTimeColumn_();
+    patch.deadlineTime = cleanTime_(patch.deadlineTime);
+  }
+
+  if ("deadline" in patch && !cleanString_(patch.deadline)) {
+    patch.deadlineTime = "";
+  }
 
   if ("title" in patch) {
 
@@ -1479,7 +1494,60 @@ function validateTransactionType_(
  * UTILITIES
  *************************************************/
 
+/**
+ * "HH:mm" atau "" (jam deadline task, opsional).
+ */
+function cleanTime_(value) {
+
+  const text = cleanString_(value);
+
+  if (!text) return "";
+
+  const m = text.match(/^(\d{1,2}):(\d{2})/);
+
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
+    throw new Error("Format jam deadline harus JJ:MM, misalnya 14:00.");
+  }
+
+  return ("0" + Number(m[1])).slice(-2) + ":" + m[2];
+}
+
+
+/**
+ * Pastikan sheet Tasks punya kolom deadlineTime (berformat teks,
+ * supaya "14:00" tidak diubah Google Sheets jadi nilai waktu).
+ */
+function ensureTaskTimeColumn_() {
+
+  const sh = sheet_("Tasks");
+  const col = TASK_HEADERS.indexOf("deadlineTime") + 1;
+  const current = String(sh.getRange(1, col).getValue()).trim();
+
+  if (current === "deadlineTime") return;
+
+  if (current) {
+    console.warn("Kolom " + col + " sheet Tasks sudah dipakai: " + current);
+    return;
+  }
+
+  sh.getRange(1, col).setValue("deadlineTime");
+  sh.getRange(1, col, sh.getMaxRows(), 1).setNumberFormat("@");
+}
+
+
 function normalize_(value) {
+
+  // Sel berisi jam saja dibaca Sheets sebagai tanggal 1899-12-30.
+  if (
+    value instanceof Date &&
+    value.getFullYear() < 1900
+  ) {
+    return Utilities.formatDate(
+      value,
+      ss_().getSpreadsheetTimeZone(),
+      "HH:mm"
+    );
+  }
 
   if (
     value instanceof Date
@@ -1596,12 +1664,14 @@ function pickAllowed_(
  * aktif sendiri dan semua deadline task dikirim ke kalender.
  * Matikan sinkron: Script Property CALENDAR_SYNC = false.
  *
- * Pengingat: event deadline task (all-day) -> H-1 jam 09:00 + jam 21:00 malam sebelumnya.
- * Agenda berjam -> H-1 (24 jam sebelum) + 3 jam sebelum + 1 jam sebelum.
+ * Pengingat (2 kali, sama untuk task & agenda):
+ * - Berjam (agenda / task dengan jam deadline) -> H-1 hari + H-3 jam.
+ * - Seharian (task tanpa jam / agenda seharian) -> H-1 jam 09:00 + jam 21:00
+ *   malam sebelumnya (= 3 jam sebelum hari H dimulai).
  *************************************************/
 
 const REMINDER_ALLDAY_MIN = [15 * 60, 3 * 60];   // 00:00 - 15 jam = H-1 09:00; - 3 jam = 21:00
-const REMINDER_TIMED_MIN = [24 * 60, 3 * 60, 60];
+const REMINDER_TIMED_MIN = [24 * 60, 3 * 60];
 
 /**
  * Jalankan SEKALI dari editor Apps Script untuk memberi izin Calendar
@@ -1830,16 +1900,26 @@ function syncTaskEvent_(task) {
       task.description ? "\n" + task.description : ""
     ].join("\n");
 
+    // Task dengan jam deadline -> event berjam (30 menit) supaya
+    // pengingat H-1 hari & H-3 jam pas dengan jam deadline-nya.
+    const time = String(task.deadlineTime || "").slice(0, 5);
+    const startAt = /^\d{2}:\d{2}$/.test(time)
+      ? parseCalendarTime_(task.deadline, time)
+      : null;
+    const endAt = startAt ? new Date(startAt.getTime() + 30 * 60000) : null;
+
     if (ev) {
       ev.setTitle(title);
-      ev.setAllDayDate(parseCalendarDay_(task.deadline));
+      if (startAt) {
+        ev.setTime(startAt, endAt);
+      } else {
+        ev.setAllDayDate(parseCalendarDay_(task.deadline));
+      }
       ev.setDescription(description);
     } else {
-      ev = cal.createAllDayEvent(
-        title,
-        parseCalendarDay_(task.deadline),
-        { description }
-      );
+      ev = startAt
+        ? cal.createEvent(title, startAt, endAt, { description })
+        : cal.createAllDayEvent(title, parseCalendarDay_(task.deadline), { description });
       ev.setTag("dinarTaskId", String(task.id));
       props.setProperty(key, ev.getId());
     }
