@@ -29,6 +29,8 @@ import {
   Timer,
   CalendarClock,
   MapPin,
+  Sun,
+  Moon,
 } from "lucide-react";
 
 import {
@@ -46,8 +48,38 @@ import * as XLSX from "xlsx";
 
 ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
 
-ChartJS.defaults.color = "#a1a1aa";
-ChartJS.defaults.borderColor = "rgba(63, 63, 70, 0.35)";
+type Theme = "light" | "dark";
+
+const THEME_KEY = "dinar-os-theme";
+
+// Warna chart tidak bisa ikut variabel CSS, jadi disiapkan per tema.
+const chartPalette = {
+  dark: {
+    text: "#a1a1aa",
+    grid: "rgba(63, 63, 70, 0.35)",
+    status: ["#a1a1aa", "#fbbf24", "#34d399"],
+    ring: "#09090b",
+    today: "#34d399",
+    bar: "rgba(244, 244, 245, 0.75)",
+    meta: "#09090b",
+  },
+  light: {
+    text: "#71717a",
+    grid: "rgba(212, 212, 216, 0.7)",
+    status: ["#a1a1aa", "#f59e0b", "#10b981"],
+    ring: "#ffffff",
+    today: "#10b981",
+    bar: "rgba(39, 39, 42, 0.75)",
+    meta: "#f4f4f5",
+  },
+} as const;
+
+function applyChartTheme(theme: Theme) {
+  ChartJS.defaults.color = chartPalette[theme].text;
+  ChartJS.defaults.borderColor = chartPalette[theme].grid;
+}
+
+applyChartTheme("dark");
 ChartJS.defaults.font.family =
   'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
@@ -130,6 +162,7 @@ type TabKey = "dashboard" | "tasks" | "agenda" | "finance" | "daily";
 
 /** Shared by every page: the data, a silent reload, and an instant local update. */
 type PageProps = {
+  theme: Theme;
   data: Data;
   refresh: () => Promise<void>;
   mutate: (fn: (d: Data) => Data) => void;
@@ -595,6 +628,25 @@ const TAB_STORAGE = "dinar-os-tab";
 
 export default function PersonalOS() {
   const [tab, setTabState] = useState<TabKey>("dashboard");
+  const [theme, setThemeState] = useState<Theme>("dark");
+
+  // Tema awal sudah dipasang Layout.astro sebelum halaman tampil; di sini cukup dibaca.
+  useEffect(() => {
+    const current: Theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+    applyChartTheme(current);
+    setThemeState(current);
+  }, []);
+
+  function toggleTheme() {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", chartPalette[next].meta);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {}
+    applyChartTheme(next);
+    setThemeState(next);
+  }
 
   const [data, setData] = useState<Data>({
     tasks: [],
@@ -676,7 +728,7 @@ export default function PersonalOS() {
     return { balance, pending, overdue, focusMin, restMin };
   }, [data]);
 
-  const page: PageProps = { data, refresh, mutate, agenda };
+  const page: PageProps = { theme, data, refresh, mutate, agenda };
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -700,6 +752,14 @@ export default function PersonalOS() {
                   : `Sinkron ${lastSync.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`}
               </span>
             )}
+            <button
+              onClick={toggleTheme}
+              title={theme === "dark" ? "Ganti ke mode terang" : "Ganti ke mode gelap"}
+              aria-label={theme === "dark" ? "Ganti ke mode terang" : "Ganti ke mode gelap"}
+              className={iconBtn}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
             <button onClick={refresh} disabled={syncing} title="Muat ulang data" aria-label="Muat ulang data" className={iconBtn}>
               <RefreshCcw size={16} className={syncing ? "animate-spin" : ""} />
             </button>
@@ -822,6 +882,7 @@ export default function PersonalOS() {
 ========================================================= */
 
 function Dashboard({
+  theme,
   data,
   stats,
   goTo,
@@ -847,8 +908,8 @@ function Dashboard({
     datasets: [
       {
         data: counts,
-        backgroundColor: ["#a1a1aa", "#fbbf24", "#34d399"],
-        borderColor: "#09090b",
+        backgroundColor: [...chartPalette[theme].status],
+        borderColor: chartPalette[theme].ring,
         borderWidth: 3,
         hoverOffset: 4,
       },
@@ -865,7 +926,7 @@ function Dashboard({
         data: last7.map((d) =>
           data.timeLogs.filter((x) => x.date === d).reduce((a, x) => a + Number(x.durationMinutes), 0)
         ),
-        backgroundColor: last7.map((d) => (d === todayKey ? "#34d399" : "rgba(244, 244, 245, 0.75)")),
+        backgroundColor: last7.map((d) => (d === todayKey ? chartPalette[theme].today : chartPalette[theme].bar)),
         borderRadius: 6,
         maxBarThickness: 36,
       },
@@ -1034,6 +1095,7 @@ function Dashboard({
             <div className="flex flex-col items-center gap-5 sm:flex-row lg:flex-col xl:flex-row">
               <div className="relative h-44 w-44 shrink-0">
                 <Doughnut
+                  key={theme}
                   data={statusData}
                   options={{ maintainAspectRatio: false, cutout: "72%", plugins: { legend: { display: false } } }}
                 />
@@ -1066,6 +1128,7 @@ function Dashboard({
           <SectionTitle title="Aktivitas 7 hari" subtitle="Total menit tercatat per hari." />
           <div className="h-56">
             <Bar
+              key={theme}
               data={activity}
               options={{
                 maintainAspectRatio: false,
