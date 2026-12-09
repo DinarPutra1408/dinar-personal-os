@@ -1666,7 +1666,7 @@ function ensureCalendar_() {
   });
 
   const isAuthError = err =>
-    /permission|izin|authoriz/i.test(String(err && err.message || err));
+    /does not have permission|Required permissions|authoriz/i.test(String(err && err.message || err));
 
   // Belum ada kalender tujuan: cek dulu izin, lalu minta dipilih di web.
   if (!calendarId) {
@@ -1766,7 +1766,7 @@ function calendar_() {
   if (!cal) {
     throw new Error(
       "Kalender '" + id + "' tidak ditemukan. Pastikan kalender itu " +
-      "dibagikan ke akun pemilik Apps Script dengan izin 'Make changes to events'."
+      "dibagikan ke akun pemilik Apps Script dengan akses 'Make changes and see all event details'."
     );
   }
 
