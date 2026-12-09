@@ -460,7 +460,7 @@ function PageHeader({ title, subtitle, children }: { title: React.ReactNode; sub
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
         {subtitle && <p className="mt-1.5 text-sm text-zinc-400">{subtitle}</p>}
       </div>
-      {children && <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">{children}</div>}
     </div>
   );
 }
@@ -732,7 +732,10 @@ export default function PersonalOS() {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      <header className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/80 backdrop-blur-xl">
+      <header
+        className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/80 backdrop-blur-xl"
+        style={{ paddingTop: "env(safe-area-inset-top)" }}
+      >
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-white text-lg font-black text-black shadow-lg shadow-white/10">
@@ -1898,11 +1901,14 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
   return (
     <section className={`${card} mb-5`}>
       <div className="flex items-start gap-3">
-        <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${tones.sky}`}>
+        <span className={`hidden h-10 w-10 shrink-0 place-items-center rounded-xl sm:grid ${tones.sky}`}>
           <CalendarClock size={18} />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="font-semibold">{titles[reason] || titles.share}</h2>
+          <h2 className="flex items-center gap-2 font-semibold">
+            <CalendarClock size={17} className="shrink-0 text-sky-400 sm:hidden" />
+            {titles[reason] || titles.share}
+          </h2>
 
           {reason === "auth" && (
             <>
@@ -1910,7 +1916,7 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
                 Buka editor Apps Script{agenda.shareWith ? <> pakai akun {strong(agenda.shareWith)}</> : " pakai akun pemilik script"}, pilih fungsi{" "}
                 {strong("connectCalendar")} → {strong("Run")} → {strong("Allow")}. Google hanya mengizinkan langkah ini lewat pop-up resminya.
               </p>
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-4 grid gap-2 sm:flex sm:flex-wrap">
                 {agenda.editorUrl && (
                   <a href={agenda.editorUrl} target="_blank" rel="noreferrer" className={btnGhost}>
                     <CalendarClock size={15} /> Buka editor Apps Script
@@ -1922,7 +1928,7 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
           )}
 
           {reason === "pick" && (
-            <form onSubmit={saveCalendar} className="mt-3 flex flex-wrap gap-2">
+            <form onSubmit={saveCalendar} className="mt-3 grid gap-2 sm:flex sm:flex-wrap">
               <input
                 type="email"
                 required
@@ -1945,7 +1951,7 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
                 {strong('"Make changes and see all event details"')}. Setelah itu semuanya tersambung otomatis: deadline task dan agenda masuk
                 kalender dengan pengingat H-1.
               </p>
-              <div className="mt-4 flex flex-wrap gap-2">
+              <div className="mt-4 grid gap-2 sm:flex sm:flex-wrap">
                 <a href="https://calendar.google.com/calendar/u/0/r/settings" target="_blank" rel="noreferrer" className={btnGhost}>
                   <CalendarClock size={15} /> Buka pengaturan Calendar
                 </a>
@@ -2119,11 +2125,17 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
       >
         {connected && (
           <>
-            <button onClick={syncCalendar} disabled={syncingCal} className={btnGhost} title="Kirim ulang semua deadline task ke Google Calendar">
+            <button
+              onClick={syncCalendar}
+              disabled={syncingCal}
+              className={btnGhost}
+              title="Kirim ulang semua deadline task ke Google Calendar"
+              aria-label="Sinkron task ke Google Calendar"
+            >
               <RefreshCcw size={15} className={syncingCal ? "animate-spin" : ""} />
               <span className="hidden sm:inline">Sinkron task</span>
             </button>
-            <button onClick={() => setShowForm((v) => !v)} className={showForm ? btnGhost : btn}>
+            <button onClick={() => setShowForm((v) => !v)} className={`${showForm ? btnGhost : btn} flex-1 sm:flex-none`}>
               {showForm ? <X size={16} /> : <Plus size={16} />}
               {showForm ? "Tutup" : "Tambah agenda"}
             </button>
@@ -2135,7 +2147,7 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
 
       {agenda.status === "error" && (
         <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-red-900/70 bg-red-950/40 p-3 text-sm text-red-200">
-          <span className="flex items-center gap-2">
+          <span className="flex min-w-0 items-center gap-2 break-words">
             <TriangleAlert size={16} className="shrink-0" />
             Agenda gagal dimuat: {agenda.error}
           </span>
@@ -2190,24 +2202,28 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
           <Field label="Lokasi (opsional)" className="md:col-span-2">
             <input className={input} placeholder="Contoh: Kampus UISI, Zoom" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
           </Field>
-          <div className="flex justify-end gap-2 md:col-span-2">
+          <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex sm:justify-end md:col-span-2">
             <button type="button" onClick={() => setShowForm(false)} className={btnGhost}>
               Batal
             </button>
             <button disabled={saving} className={btn}>
               <Plus size={16} />
-              {saving ? "Menyimpan..." : "Simpan ke Google Calendar"}
+              {saving ? "Menyimpan..." : (
+                <>
+                  Simpan<span className="hidden sm:inline"> ke Google Calendar</span>
+                </>
+              )}
             </button>
           </div>
         </form>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <p className="text-xs text-zinc-500">
           {connected ? `${eventCount} agenda · ` : ""}
           {taskCount} deadline task dalam {range} hari ke depan
         </p>
-        <div className="w-56">
+        <div className="w-full sm:w-56">
           <Segmented
             value={range}
             onChange={setRange}
@@ -2240,7 +2256,7 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
         <div className="space-y-5">
           {days.map(({ date, items }) => (
             <section key={date} className="grid gap-2 sm:grid-cols-[120px_1fr] sm:gap-4">
-              <div className="sm:pt-3">
+              <div className="flex items-baseline gap-2 px-1 sm:block sm:px-0 sm:pt-3">
                 <div className={`text-sm font-semibold capitalize ${date === todayKey ? "text-white" : "text-zinc-300"}`}>{dayLabel(date)}</div>
                 <div className="text-xs text-zinc-500">{formatDateID(date)}</div>
               </div>
