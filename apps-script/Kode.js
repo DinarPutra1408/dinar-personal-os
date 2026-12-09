@@ -1070,13 +1070,16 @@ function read_(name) {
     return [];
   }
 
-  const values =
+  const range =
     sh.getRange(
       1,
       1,
       lastRow,
       lastColumn
-    ).getValues();
+    );
+
+  const values = range.getValues();
+  const display = range.getDisplayValues();
 
   const headers =
     values[0]
@@ -1092,14 +1095,15 @@ function read_(name) {
   }
 
   return values
+    .map((row, r) => ({ row, shown: display[r] }))
     .slice(1)
-    .filter(row =>
+    .filter(({ row }) =>
       row.some(value =>
         value !== "" &&
         value !== null
       )
     )
-    .map(row => {
+    .map(({ row, shown }) => {
 
       const object = {};
 
@@ -1108,15 +1112,63 @@ function read_(name) {
 
           if (header) {
             object[header] =
-              normalize_(
-                row[index]
-              );
+              cellValue_(header, row[index], shown[index]);
           }
         }
       );
 
       return object;
     });
+}
+
+
+/*************************************************
+ * KOLOM JAM (disimpan sebagai teks "HH:mm")
+ *************************************************/
+
+const TIME_COLUMNS_ = { deadlineTime: true };
+
+/**
+ * Ambil "HH:mm" dari teks/tampilan sel ("14:00", "14:00:00", "14.00.00").
+ */
+function timeText_(value) {
+
+  const m = String(value == null ? "" : value)
+    .trim()
+    .match(/^(\d{1,2})[:.](\d{2})/);
+
+  if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return "";
+
+  return ("0" + Number(m[1])).slice(-2) + ":" + m[2];
+}
+
+
+/**
+ * Nilai sel untuk API. Kolom jam dibaca dari tampilan sel supaya tidak
+ * bergeser karena zona waktu tanggal 1899.
+ */
+function cellValue_(header, value, shown) {
+
+  if (TIME_COLUMNS_[header]) {
+    return timeText_(value instanceof Date ? shown : value);
+  }
+
+  return normalize_(value);
+}
+
+
+/**
+ * Nilai yang ditulis ke sel: kolom jam diberi awalan ' supaya
+ * Google Sheets menyimpannya sebagai teks, bukan waktu.
+ */
+function cellWrite_(header, value) {
+
+  if (TIME_COLUMNS_[header]) {
+    const t = timeText_(value);
+    return t ? "'" + t : "";
+  }
+
+  return value;
 }
 
 
@@ -1144,9 +1196,12 @@ function append_(
     const values =
       headers.map(
         header =>
-          object[header] !== undefined
-            ? object[header]
-            : ""
+          cellWrite_(
+            header,
+            object[header] !== undefined
+              ? object[header]
+              : ""
+          )
       );
 
     sh.appendRow(values);
@@ -1214,13 +1269,16 @@ function updateById_(
       );
     }
 
-    const values =
+    const range =
       sh.getRange(
         1,
         1,
         lastRow,
         lastColumn
-      ).getValues();
+      );
+
+    const values = range.getValues();
+    const display = range.getDisplayValues();
 
     const headers =
       values[0].map(
@@ -1248,6 +1306,13 @@ function updateById_(
         String(id)
       ) {
 
+        // Kolom jam lama (tersimpan sebagai waktu) dibaca dari tampilannya.
+        headers.forEach((header, c) => {
+          if (TIME_COLUMNS_[header]) {
+            values[i][c] = cellValue_(header, values[i][c], display[i][c]);
+          }
+        });
+
         Object.keys(patch)
           .forEach(key => {
 
@@ -1266,7 +1331,7 @@ function updateById_(
           1,
           headers.length
         ).setValues([
-          values[i]
+          values[i].map((value, c) => cellWrite_(headers[c], value))
         ]);
 
         const output = {};
@@ -1274,10 +1339,10 @@ function updateById_(
         headers.forEach(
           (header, j) => {
 
-            output[header] =
-              normalize_(
-                values[i][j]
-              );
+            if (header) {
+              output[header] =
+                cellValue_(header, values[i][j], display[i][j]);
+            }
           }
         );
 
@@ -1503,7 +1568,7 @@ function cleanTime_(value) {
 
   if (!text) return "";
 
-  const m = text.match(/^(\d{1,2}):(\d{2})/);
+  const m = text.match(/^(\d{1,2})[:.](\d{2})/);
 
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) {
     throw new Error("Format jam deadline harus JJ:MM, misalnya 14:00.");
@@ -1535,18 +1600,41 @@ function ensureTaskTimeColumn_() {
 }
 
 
+let SHEET_TZ_CACHE_ = null;
+
+/**
+ * Zona waktu spreadsheet (dipakai untuk membaca sel jam). Selalu string.
+ */
+function sheetTimeZone_() {
+
+  if (SHEET_TZ_CACHE_) return SHEET_TZ_CACHE_;
+
+  let tz = "";
+
+  try {
+    tz = String(ss_().getSpreadsheetTimeZone() || "");
+  } catch (err) {
+    tz = "";
+  }
+
+  SHEET_TZ_CACHE_ = tz && tz !== "null" && tz !== "undefined" ? tz : TIMEZONE;
+  return SHEET_TZ_CACHE_;
+}
+
+
 function normalize_(value) {
 
   // Sel berisi jam saja dibaca Sheets sebagai tanggal 1899-12-30.
+  // Tidak boleh pernah menggagalkan pembacaan data.
   if (
     value instanceof Date &&
     value.getFullYear() < 1900
   ) {
-    return Utilities.formatDate(
-      value,
-      ss_().getSpreadsheetTimeZone(),
-      "HH:mm"
-    );
+    try {
+      return Utilities.formatDate(value, sheetTimeZone_(), "HH:mm");
+    } catch (err) {
+      return "";
+    }
   }
 
   if (

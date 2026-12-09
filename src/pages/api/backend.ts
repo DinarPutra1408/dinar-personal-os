@@ -39,6 +39,10 @@ async function fetchAppsScript(url: string, token: string, payload: Record<strin
   });
 }
 
+// GET hanya untuk membaca data. Link dari situs lain ikut membawa cookie
+// login, jadi aksi yang mengubah data wajib lewat POST.
+const READ_ONLY_ACTIONS = new Set(["bootstrap", "agenda"]);
+
 export const GET: APIRoute = async ({ url }) => {
   try {
     const c = cfg();
@@ -50,6 +54,10 @@ export const GET: APIRoute = async ({ url }) => {
 
     if (!payload.action) payload.action = "bootstrap";
 
+    if (!READ_ONLY_ACTIONS.has(String(payload.action))) {
+      return errorResponse(405);
+    }
+
     return await fetchAppsScript(c.url, c.token, payload);
   } catch {
     return errorResponse();
@@ -58,6 +66,11 @@ export const GET: APIRoute = async ({ url }) => {
 
 export const POST: APIRoute = async ({ request }) => {
   try {
+    // Tolak POST yang dikirim dari situs lain (browser mengisi header ini sendiri).
+    if (request.headers.get("sec-fetch-site") === "cross-site") {
+      return errorResponse(403);
+    }
+
     const c = cfg();
     const body = await request.json();
 
