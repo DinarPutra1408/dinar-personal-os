@@ -1274,6 +1274,7 @@ const emptyTaskForm = {
 type TaskActions = {
   status: (id: string, status: Task["status"]) => Promise<void>;
   del: (id: string) => Promise<void>;
+  edit: (task: Task) => void;
 };
 
 function Tasks({ data, refresh, mutate, agenda }: PageProps) {
@@ -1284,6 +1285,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
   });
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyTaskForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [priority, setPriority] = useState<"ALL" | Task["priority"]>("ALL");
@@ -1293,25 +1295,52 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
     if (showForm) titleRef.current?.focus();
   }, [showForm]);
 
-  async function add(e: React.FormEvent) {
+  function closeForm() {
+    setForm(emptyTaskForm);
+    setEditingId(null);
+    setShowForm(false);
+  }
+
+  function edit(task: Task) {
+    setEditingId(task.id);
+    setForm({
+      title: task.title,
+      description: task.description || "",
+      priority: task.priority || "MEDIUM",
+      tags: task.tags || "",
+      deadline: task.deadline ? String(task.deadline).slice(0, 10) : "",
+      estimatedMinutes: Number(task.estimatedMinutes) > 0 ? String(task.estimatedMinutes) : "",
+    });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!form.title.trim()) return;
+    const fields = {
+      title: form.title.trim(),
+      description: form.description.trim(),
+      priority: form.priority,
+      tags: form.tags.trim(),
+      deadline: form.deadline,
+      estimatedMinutes: Number(form.estimatedMinutes || 0),
+    };
     setSaving(true);
     try {
-      await postApi("createTask", {
-        task: {
-          ...form,
-          title: form.title.trim(),
-          status: "TODO",
-          estimatedMinutes: Number(form.estimatedMinutes || 0),
-        },
-      });
-      setForm(emptyTaskForm);
-      setShowForm(false);
-      notify("Task ditambahkan");
+      if (editingId) {
+        const id = editingId;
+        mutate((d) => ({ ...d, tasks: d.tasks.map((t) => (t.id === id ? { ...t, ...fields } : t)) }));
+        await postApi("updateTask", { id, patch: fields });
+        notify("Task diperbarui");
+      } else {
+        await postApi("createTask", { task: { ...fields, status: "TODO" } });
+        notify("Task ditambahkan");
+      }
+      closeForm();
       await refresh();
     } catch (err: any) {
-      notify(err?.message || "Gagal menambah task.", "error");
+      notify(err?.message || (editingId ? "Gagal mengubah task." : "Gagal menambah task."), "error");
     } finally {
       setSaving(false);
     }
@@ -1330,6 +1359,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
 
   async function del(id: string) {
     if (!confirm("Hapus task ini?")) return;
+    if (editingId === id) closeForm();
     mutate((d) => ({ ...d, tasks: d.tasks.filter((t) => t.id !== id) }));
     try {
       await postApi("deleteTask", { id });
@@ -1355,13 +1385,13 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
     return d !== null && d >= 0 && d <= 7;
   }).length;
 
-  const actions: TaskActions = { status, del };
+  const actions: TaskActions = { status, del, edit };
   const filtering = q !== "" || priority !== "ALL";
 
   return (
     <>
       <PageHeader title="Task" subtitle="Kelola pekerjaan dan pantau tenggat waktumu.">
-        <button onClick={() => setShowForm((v) => !v)} className={showForm ? btnGhost : btn}>
+        <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className={showForm ? btnGhost : btn}>
           {showForm ? <X size={16} /> : <Plus size={16} />}
           {showForm ? "Tutup" : "Tambah task"}
         </button>
@@ -1381,7 +1411,15 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
       </div>
 
       {showForm && (
-        <form onSubmit={add} className={`${card} fade-in mb-5 grid gap-4 md:grid-cols-2`}>
+        <form
+          onSubmit={save}
+          className={`${card} fade-in mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 ${editingId ? "ring-2 ring-amber-500/40" : ""}`}
+        >
+          {editingId && (
+            <div className="flex items-center gap-2 text-sm font-semibold text-amber-300 md:col-span-2">
+              <Pencil size={15} /> Edit task
+            </div>
+          )}
           <Field label="Nama task" className="md:col-span-2">
             <input
               ref={titleRef}
@@ -1442,13 +1480,13 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
             </Field>
           </div>
 
-          <div className="flex justify-end gap-2 md:col-span-2">
-            <button type="button" onClick={() => setShowForm(false)} className={btnGhost}>
+          <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex sm:justify-end md:col-span-2">
+            <button type="button" onClick={closeForm} className={btnGhost}>
               Batal
             </button>
             <button disabled={saving} className={btn}>
-              <Plus size={16} />
-              {saving ? "Menyimpan..." : "Simpan task"}
+              {editingId ? <Pencil size={16} /> : <Plus size={16} />}
+              {saving ? "Menyimpan..." : editingId ? "Simpan perubahan" : "Simpan task"}
             </button>
           </div>
         </form>
@@ -1532,7 +1570,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
   );
 }
 
-function TaskBoard({ tasks, status, del }: { tasks: Task[] } & TaskActions) {
+function TaskBoard({ tasks, status, del, edit }: { tasks: Task[] } & TaskActions) {
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
       {STATUSES.map((s) => {
@@ -1551,7 +1589,7 @@ function TaskBoard({ tasks, status, del }: { tasks: Task[] } & TaskActions) {
                 <div className="rounded-xl border border-dashed border-zinc-800 p-6 text-center text-xs text-zinc-600">Kosong</div>
               )}
               {items.map((t) => (
-                <TaskCard key={t.id} task={t} status={status} del={del} />
+                <TaskCard key={t.id} task={t} status={status} del={del} edit={edit} />
               ))}
             </div>
           </section>
@@ -1585,7 +1623,7 @@ function TaskMeta({ task }: { task: Task }) {
   );
 }
 
-function TaskCard({ task, status, del }: { task: Task } & TaskActions) {
+function TaskCard({ task, status, del, edit }: { task: Task } & TaskActions) {
   const done = task.status === "DONE";
   return (
     <article className="rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 transition hover:border-zinc-700">
@@ -1594,9 +1632,14 @@ function TaskCard({ task, status, del }: { task: Task } & TaskActions) {
           <div className={`text-sm font-semibold ${done ? "text-zinc-500 line-through" : ""}`}>{task.title}</div>
           {task.description && <p className="mt-1 line-clamp-2 text-xs text-zinc-500">{task.description}</p>}
         </div>
-        <button onClick={() => del(task.id)} title="Hapus task" aria-label="Hapus task" className="shrink-0 rounded-md p-1 text-zinc-600 transition hover:bg-red-950/50 hover:text-red-400">
-          <Trash2 size={14} />
-        </button>
+        <div className="flex shrink-0 items-center">
+          <button onClick={() => edit(task)} title="Edit task" aria-label="Edit task" className="rounded-md p-1.5 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200">
+            <Pencil size={14} />
+          </button>
+          <button onClick={() => del(task.id)} title="Hapus task" aria-label="Hapus task" className="rounded-md p-1.5 text-zinc-600 transition hover:bg-red-950/50 hover:text-red-400">
+            <Trash2 size={14} />
+          </button>
+        </div>
       </div>
 
       <div className="mt-3">
@@ -1622,7 +1665,7 @@ function TaskCard({ task, status, del }: { task: Task } & TaskActions) {
   );
 }
 
-function TaskDeadlineList({ tasks, status, del }: { tasks: Task[] } & TaskActions) {
+function TaskDeadlineList({ tasks, status, del, edit }: { tasks: Task[] } & TaskActions) {
   const groups = [
     { key: "late", title: "Terlambat", test: (t: Task, d: number | null) => t.status !== "DONE" && d !== null && d < 0 },
     { key: "today", title: "Hari ini", test: (t: Task, d: number | null) => t.status !== "DONE" && d === 0 },
@@ -1683,6 +1726,9 @@ function TaskDeadlineList({ tasks, status, del }: { tasks: Task[] } & TaskAction
                         </option>
                       ))}
                     </select>
+                    <button onClick={() => edit(task)} title="Edit task" aria-label="Edit task" className={iconBtn}>
+                      <Pencil size={15} />
+                    </button>
                     <button onClick={() => del(task.id)} title="Hapus task" aria-label="Hapus task" className={`${iconBtn} hover:border-red-900 hover:text-red-400`}>
                       <Trash2 size={15} />
                     </button>
@@ -1979,11 +2025,12 @@ function CalendarSetup({ agenda, onRetry }: { agenda: AgendaState; onRetry: () =
 
 function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: TabKey) => void }) {
   const todayKey = today();
-  const emptyForm = { title: "", date: todayKey, allDay: false, start: "09:00", end: "10:00", location: "" };
+  const emptyForm = { title: "", date: todayKey, endDate: "", allDay: false, start: "09:00", end: "10:00", location: "", description: "" };
 
   const [range, setRange] = useState<"7" | "30" | "60">("30");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
+  const [editingEvent, setEditingEvent] = useState<AgendaEvent | null>(null);
   const [saving, setSaving] = useState(false);
   const [syncingCal, setSyncingCal] = useState(false);
 
@@ -2020,27 +2067,63 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
     return new Intl.DateTimeFormat("id-ID", { weekday: "long" }).format(parseLocalDate(date)!);
   }
 
-  async function addEvent(e: React.FormEvent) {
+  function closeForm() {
+    setForm(emptyForm);
+    setEditingEvent(null);
+    setShowForm(false);
+  }
+
+  function startEditEvent(ev: AgendaEvent) {
+    setEditingEvent(ev);
+    setForm({
+      title: ev.title,
+      date: ev.date,
+      endDate: ev.endDate || ev.date,
+      allDay: ev.allDay,
+      start: ev.start || "09:00",
+      end: ev.end || "10:00",
+      location: ev.location || "",
+      description: ev.description || "",
+    });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function saveEvent(e: React.FormEvent) {
     e.preventDefault();
     if (!form.title.trim()) return;
     if (!form.allDay && form.end <= form.start) return notify("Jam selesai harus setelah jam mulai.", "error");
+
+    // Agenda seharian yang lebih dari 1 hari: geser tanggal akhirnya sejauh tanggal mulai digeser.
+    let endDate = form.date;
+    if (editingEvent && form.allDay && editingEvent.allDay && form.endDate > editingEvent.date) {
+      const span = Math.round((parseLocalDate(form.endDate)!.getTime() - parseLocalDate(editingEvent.date)!.getTime()) / 86400000);
+      endDate = addDays(form.date, span);
+    }
+
+    const event = {
+      title: form.title.trim(),
+      date: form.date,
+      endDate,
+      start: form.allDay ? "" : form.start,
+      end: form.allDay ? "" : form.end,
+      location: form.location.trim(),
+      description: form.description.trim(),
+    };
+
     setSaving(true);
     try {
-      await postApi("createAgenda", {
-        event: {
-          title: form.title.trim(),
-          date: form.date,
-          start: form.allDay ? "" : form.start,
-          end: form.allDay ? "" : form.end,
-          location: form.location.trim(),
-        },
-      });
-      notify("Agenda ditambahkan ke Google Calendar");
-      setForm(emptyForm);
-      setShowForm(false);
+      if (editingEvent) {
+        await postApi("updateAgenda", { id: editingEvent.id, event });
+        notify("Agenda diperbarui di Google Calendar");
+      } else {
+        await postApi("createAgenda", { event });
+        notify("Agenda ditambahkan ke Google Calendar");
+      }
+      closeForm();
       await refresh();
     } catch (err: any) {
-      notify(err?.message || "Gagal menambah agenda.", "error");
+      notify(err?.message || (editingEvent ? "Gagal mengubah agenda." : "Gagal menambah agenda."), "error");
     } finally {
       setSaving(false);
     }
@@ -2137,7 +2220,7 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
               <RefreshCcw size={15} className={syncingCal ? "animate-spin" : ""} />
               <span className="hidden sm:inline">Sinkron task</span>
             </button>
-            <button onClick={() => setShowForm((v) => !v)} className={`${showForm ? btnGhost : btn} flex-1 sm:flex-none`}>
+            <button onClick={() => (showForm ? closeForm() : setShowForm(true))} className={`${showForm ? btnGhost : btn} flex-1 sm:flex-none`}>
               {showForm ? <X size={16} /> : <Plus size={16} />}
               {showForm ? "Tutup" : "Tambah agenda"}
             </button>
@@ -2160,7 +2243,15 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
       )}
 
       {showForm && connected && (
-        <form onSubmit={addEvent} className={`${card} fade-in mb-5 grid gap-4 md:grid-cols-2`}>
+        <form
+          onSubmit={saveEvent}
+          className={`${card} fade-in mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 ${editingEvent ? "ring-2 ring-amber-500/40" : ""}`}
+        >
+          {editingEvent && (
+            <div className="flex items-center gap-2 text-sm font-semibold text-amber-300 md:col-span-2">
+              <Pencil size={15} /> Edit agenda
+            </div>
+          )}
           <Field label="Nama agenda" className="md:col-span-2">
             <input
               className={input}
@@ -2201,16 +2292,19 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
               </div>
             )}
           </Field>
-          <Field label="Lokasi (opsional)" className="md:col-span-2">
+          <Field label="Lokasi (opsional)">
             <input className={input} placeholder="Contoh: Kampus UISI, Zoom" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
           </Field>
+          <Field label="Catatan (opsional)">
+            <input className={input} placeholder="Contoh: bawa laptop, link meeting" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </Field>
           <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex sm:justify-end md:col-span-2">
-            <button type="button" onClick={() => setShowForm(false)} className={btnGhost}>
+            <button type="button" onClick={closeForm} className={btnGhost}>
               Batal
             </button>
             <button disabled={saving} className={btn}>
-              <Plus size={16} />
-              {saving ? "Menyimpan..." : (
+              {editingEvent ? <Pencil size={16} /> : <Plus size={16} />}
+              {saving ? "Menyimpan..." : editingEvent ? "Simpan perubahan" : (
                 <>
                   Simpan<span className="hidden sm:inline"> ke Google Calendar</span>
                 </>
@@ -2270,15 +2364,26 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
                       ev={item.ev}
                       right={
                         !item.ev.recurring && (
-                          <button
-                            type="button"
-                            onClick={() => removeEvent(item.ev)}
-                            title="Hapus agenda"
-                            aria-label="Hapus agenda"
-                            className="shrink-0 rounded-lg p-2 text-zinc-600 transition hover:bg-red-950/60 hover:text-red-400"
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          <div className="flex shrink-0 items-center">
+                            <button
+                              type="button"
+                              onClick={() => startEditEvent(item.ev)}
+                              title="Edit agenda"
+                              aria-label="Edit agenda"
+                              className="rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeEvent(item.ev)}
+                              title="Hapus agenda"
+                              aria-label="Hapus agenda"
+                              className="rounded-lg p-2 text-zinc-600 transition hover:bg-red-950/60 hover:text-red-400"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
                         )
                       }
                     />
@@ -2605,6 +2710,7 @@ function Daily({ data, refresh, mutate }: PageProps) {
   const emptyTarget = { id: "", activity: "Ngaji", targetMinutes: "30" };
   const [targetForm, setTargetForm] = useState(emptyTarget);
   const [resultForm, setResultForm] = useState({ activity: "Ngaji", durationMinutes: "30", note: "" });
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [savingTarget, setSavingTarget] = useState(false);
   const [savingResult, setSavingResult] = useState(false);
   const targetRef = useRef<HTMLFormElement>(null);
@@ -2692,21 +2798,40 @@ function Daily({ data, refresh, mutate }: PageProps) {
 
     setSavingResult(true);
     try {
-      await postApi("addTimeLog", {
-        log: { date: selectedDate, activity, durationMinutes: minutes, note: resultForm.note.trim() },
-      });
+      const log = { date: selectedDate, activity, durationMinutes: minutes, note: resultForm.note.trim() };
+      if (editingLogId) {
+        const id = editingLogId;
+        mutate((d) => ({ ...d, timeLogs: d.timeLogs.map((t) => (t.id === id ? { ...t, ...log } : t)) }));
+        await postApi("updateTimeLog", { id, patch: log });
+        setEditingLogId(null);
+        notify("Catatan diperbarui");
+      } else {
+        await postApi("addTimeLog", { log });
+        notify(`${formatMinutes(minutes)} ${activity} dicatat`);
+      }
       setResultForm({ activity, durationMinutes: "30", note: "" });
-      notify(`${formatMinutes(minutes)} ${activity} dicatat`);
       await refresh();
     } catch (error: any) {
-      notify(error?.message || "Gagal mencatat hasil aktivitas.", "error");
+      notify(error?.message || (editingLogId ? "Gagal mengubah catatan." : "Gagal mencatat hasil aktivitas."), "error");
     } finally {
       setSavingResult(false);
     }
   }
 
+  function editLog(log: TimeLog) {
+    setEditingLogId(log.id);
+    setResultForm({ activity: log.activity, durationMinutes: String(log.durationMinutes || ""), note: log.note || "" });
+    resultRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function cancelEditLog() {
+    setEditingLogId(null);
+    setResultForm({ activity: "Ngaji", durationMinutes: "30", note: "" });
+  }
+
   async function deleteLog(id: string) {
     if (!confirm("Hapus catatan aktivitas ini?")) return;
+    if (editingLogId === id) cancelEditLog();
     mutate((d) => ({ ...d, timeLogs: d.timeLogs.filter((t) => t.id !== id) }));
     try {
       await postApi("deleteTimeLog", { id });
@@ -2720,6 +2845,7 @@ function Daily({ data, refresh, mutate }: PageProps) {
   function changeDate(next: string) {
     setSelectedDate(next);
     setTargetForm(emptyTarget);
+    if (editingLogId) cancelEditLog();
   }
 
   return (
@@ -2822,8 +2948,11 @@ function Daily({ data, refresh, mutate }: PageProps) {
       </section>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <form ref={resultRef} onSubmit={saveResult} className={`${card} scroll-mt-24`}>
-          <SectionTitle title="Catat hasil" subtitle="Setiap selesai melakukan sesuatu, catat durasinya. Bisa berkali-kali." />
+        <form ref={resultRef} onSubmit={saveResult} className={`${card} scroll-mt-24 ${editingLogId ? "ring-2 ring-amber-500/40" : ""}`}>
+          <SectionTitle
+            title={editingLogId ? "Edit catatan" : "Catat hasil"}
+            subtitle={editingLogId ? "Ubah aktivitas, durasi, atau catatannya." : "Setiap selesai melakukan sesuatu, catat durasinya. Bisa berkali-kali."}
+          />
           <div className="space-y-4">
             <Field label="Aktivitas">
               <input
@@ -2875,9 +3004,16 @@ function Daily({ data, refresh, mutate }: PageProps) {
               />
             </Field>
 
-            <button disabled={savingResult} className={`${btn} w-full`}>
-              {savingResult ? "Menyimpan..." : "Catat hasil"}
-            </button>
+            <div className="flex gap-2">
+              <button disabled={savingResult} className={`${btn} flex-1`}>
+                {savingResult ? "Menyimpan..." : editingLogId ? "Simpan perubahan" : "Catat hasil"}
+              </button>
+              {editingLogId && (
+                <button type="button" onClick={cancelEditLog} className={btnGhost}>
+                  Batal
+                </button>
+              )}
+            </div>
           </div>
         </form>
 
@@ -2943,7 +3079,7 @@ function Daily({ data, refresh, mutate }: PageProps) {
         ) : (
           <div className="divide-y divide-zinc-800/70">
             {[...dayLogs].reverse().map((log) => (
-              <div key={log.id} className="flex items-center gap-3 py-3">
+              <div key={log.id} className={`flex items-center gap-3 py-3 ${editingLogId === log.id ? "-mx-4 bg-amber-950/20 px-4 sm:-mx-5 sm:px-5" : ""}`}>
                 <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${isRest(log.activity) ? tones.sky : tones.violet}`}>
                   <Clock3 size={16} />
                 </span>
@@ -2952,6 +3088,15 @@ function Daily({ data, refresh, mutate }: PageProps) {
                   {log.note && <div className="truncate text-xs text-zinc-500">{log.note}</div>}
                 </div>
                 <div className="shrink-0 text-sm font-semibold tabular-nums">{formatMinutes(Number(log.durationMinutes))}</div>
+                <button
+                  type="button"
+                  onClick={() => editLog(log)}
+                  title="Edit catatan"
+                  aria-label="Edit catatan"
+                  className="-mr-2 shrink-0 rounded-lg p-2 text-zinc-500 transition hover:bg-zinc-800 hover:text-zinc-200"
+                >
+                  <Pencil size={14} />
+                </button>
                 <button
                   type="button"
                   onClick={() => deleteLog(log.id)}

@@ -123,6 +123,9 @@ function doPost(e) {
       case "createAgenda":
         return ok_(createAgenda_(body.event));
 
+      case "updateAgenda":
+        return ok_(updateAgenda_(body.id, body.event));
+
       case "deleteAgenda":
         return ok_(deleteAgenda_(body.id));
 
@@ -1996,6 +1999,83 @@ function createAgenda_(event) {
   } else {
 
     ev = cal.createAllDayEvent(title, parseCalendarDay_(event.date), opts);
+  }
+
+  applyReminders_(ev);
+
+  return { id: ev.getId() };
+}
+
+
+/**
+ * Ubah agenda (judul, tanggal, jam / seharian, lokasi, catatan).
+ * Agenda seharian yang lebih dari 1 hari tetap memakai endDate.
+ */
+function updateAgenda_(id, event) {
+
+  requireId_(id);
+
+  if (!calendarOn_()) {
+    throw new Error("Kalender belum tersambung.");
+  }
+
+  const title = cleanString_(event && event.title);
+
+  if (!title || !event.date) {
+    throw new Error("Judul dan tanggal agenda wajib.");
+  }
+
+  const ev = calendar_().getEventById(id);
+
+  if (!ev) {
+    throw new Error("Agenda tidak ditemukan.");
+  }
+
+  if (ev.getTag("dinarTaskId")) {
+    throw new Error("Ini event deadline task. Ubah lewat halaman Task.");
+  }
+
+  if (ev.isRecurringEvent()) {
+    throw new Error("Agenda berulang ubah langsung di Google Calendar ya.");
+  }
+
+  if (event.start) {
+
+    const startAt = parseCalendarTime_(event.date, event.start);
+
+    const endAt = event.end
+      ? parseCalendarTime_(event.date, event.end)
+      : new Date(startAt.getTime() + 3600000);
+
+    if (endAt <= startAt) {
+      throw new Error("Jam selesai harus setelah jam mulai.");
+    }
+
+    ev.setTime(startAt, endAt);
+
+  } else {
+
+    const startDay = parseCalendarDay_(event.date);
+    const lastDay =
+      event.endDate && String(event.endDate) > String(event.date)
+        ? parseCalendarDay_(event.endDate)
+        : startDay;
+
+    if (lastDay.getTime() === startDay.getTime()) {
+      ev.setAllDayDate(startDay);
+    } else {
+      ev.setAllDayDates(startDay, new Date(lastDay.getTime() + 86400000));
+    }
+  }
+
+  ev.setTitle(title);
+
+  if ("location" in event) {
+    ev.setLocation(cleanString_(event.location));
+  }
+
+  if ("description" in event) {
+    ev.setDescription(cleanString_(event.description));
   }
 
   applyReminders_(ev);
