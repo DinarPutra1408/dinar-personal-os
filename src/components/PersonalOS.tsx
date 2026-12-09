@@ -599,12 +599,12 @@ function LoadingSkeleton() {
     <div className="animate-pulse">
       <div className="mb-2 h-8 w-56 rounded-lg bg-zinc-900" />
       <div className="mb-6 h-4 w-80 max-w-full rounded bg-zinc-900" />
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (
           <div key={i} className="h-36 rounded-2xl bg-zinc-900/70" />
         ))}
       </div>
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="h-72 rounded-2xl bg-zinc-900/70" />
         <div className="h-72 rounded-2xl bg-zinc-900/70" />
       </div>
@@ -731,7 +731,7 @@ export default function PersonalOS() {
   const page: PageProps = { theme, data, refresh, mutate, agenda };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="min-h-screen overflow-x-clip bg-zinc-950 text-zinc-100">
       <header
         className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/80 backdrop-blur-xl"
         style={{ paddingTop: "env(safe-area-inset-top)" }}
@@ -781,7 +781,7 @@ export default function PersonalOS() {
         )}
       </header>
 
-      <div className="mx-auto grid max-w-7xl md:grid-cols-[232px_1fr]">
+      <div className="mx-auto grid max-w-7xl grid-cols-1 md:grid-cols-[232px_minmax(0,1fr)]">
         <aside className="hidden border-r border-zinc-800/70 md:block">
           <nav className="sticky top-[65px] space-y-1 p-3">
             {NAV.map(({ key, label, Icon }) => {
@@ -977,7 +977,7 @@ function Dashboard({
         subtitle={summary.length > 0 ? summary.join(" · ") : "Semua aman. Yuk tentukan target hari ini."}
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric
           icon={<CheckSquare />}
           tone="sky"
@@ -1017,7 +1017,7 @@ function Dashboard({
         />
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         <section className={card}>
           <SectionTitle
             title="Deadline terdekat"
@@ -1089,7 +1089,7 @@ function Dashboard({
         </section>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_1.4fr]">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <section className={card}>
           <SectionTitle title="Status task" subtitle="Sebaran seluruh task." />
           {totalTasks === 0 ? (
@@ -1149,7 +1149,7 @@ function Dashboard({
         </section>
       </div>
 
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
       <section className={card}>
         <SectionTitle
           title="Agenda mendatang"
@@ -1219,14 +1219,16 @@ function AgendaRow({ ev, showDate, right }: { ev: AgendaEvent; showDate?: boolea
         <CalendarClock size={16} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-medium">{ev.title}</div>
-        <div className="flex flex-wrap items-center gap-x-2 text-xs text-zinc-500">
+        <div className="line-clamp-2 break-words text-sm font-medium" title={ev.title}>
+          {ev.title}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-zinc-500">
           {showDate && <span>{ev.date === today() ? "Hari ini" : `${weekdayShort(ev.date)}, ${formatDateID(ev.date)}`}</span>}
           <span className="tabular-nums">{eventTime(ev)}</span>
           {ev.location && (
-            <span className="inline-flex min-w-0 items-center gap-1 truncate">
-              <MapPin size={11} />
-              {ev.location}
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+              <MapPin size={11} className="shrink-0" />
+              <span className="truncate">{ev.location}</span>
             </span>
           )}
         </div>
@@ -1532,7 +1534,7 @@ function Tasks({ data, refresh, mutate, agenda }: PageProps) {
 
 function TaskBoard({ tasks, status, del }: { tasks: Task[] } & TaskActions) {
   return (
-    <div className="grid gap-4 xl:grid-cols-3">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
       {STATUSES.map((s) => {
         const items = tasks.filter((x) => x.status === s).sort(taskSort);
         return (
@@ -2255,7 +2257,7 @@ function Agenda({ data, refresh, mutate, agenda }: PageProps & { goTo: (tab: Tab
       ) : (
         <div className="space-y-5">
           {days.map(({ date, items }) => (
-            <section key={date} className="grid gap-2 sm:grid-cols-[120px_1fr] sm:gap-4">
+            <section key={date} className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-4">
               <div className="flex items-baseline gap-2 px-1 sm:block sm:px-0 sm:pt-3">
                 <div className={`text-sm font-semibold capitalize ${date === todayKey ? "text-white" : "text-zinc-300"}`}>{dayLabel(date)}</div>
                 <div className="text-xs text-zinc-500">{formatDateID(date)}</div>
@@ -2438,7 +2440,7 @@ function Finance({ data, refresh, mutate, balance }: PageProps & { balance: numb
         </select>
       </PageHeader>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Metric icon={<Wallet />} tone="sky" label="Saldo saat ini" value={money(balance)} hint="Dari seluruh transaksi" />
         <Metric icon={<TrendingUp />} tone="emerald" label="Pemasukan (Debet)" value={money(income)} hint={periodName} />
         <Metric icon={<TrendingDown />} tone="rose" label="Pengeluaran (Kredit)" value={money(expense)} hint={periodName} />
@@ -2451,7 +2453,7 @@ function Finance({ data, refresh, mutate, balance }: PageProps & { balance: numb
         />
       </div>
 
-      <div className="grid gap-5 xl:grid-cols-[340px_minmax(0,1fr)] xl:items-start">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[340px_minmax(0,1fr)] xl:items-start">
         <section ref={formRef} className={`${card} scroll-mt-24 xl:sticky xl:top-24 ${editingId ? "ring-2 ring-amber-500/40" : ""}`}>
           <SectionTitle
             title={editingId ? "Edit transaksi" : "Tambah transaksi"}
@@ -2771,7 +2773,7 @@ function Daily({ data, refresh, mutate }: PageProps) {
             <EmptyState icon={<Target />} title="Belum ada target untuk tanggal ini" text="Buat target pertama lewat form di bawah." />
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             {progressItems.map((item) => (
               <article key={item.id} className={`${card} ${item.pct >= 100 ? "border-emerald-900/60" : ""}`}>
                 <div className="flex items-start justify-between gap-3">
@@ -2819,7 +2821,7 @@ function Daily({ data, refresh, mutate }: PageProps) {
         )}
       </section>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <form ref={resultRef} onSubmit={saveResult} className={`${card} scroll-mt-24`}>
           <SectionTitle title="Catat hasil" subtitle="Setiap selesai melakukan sesuatu, catat durasinya. Bisa berkali-kali." />
           <div className="space-y-4">
